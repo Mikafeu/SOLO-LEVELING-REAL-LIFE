@@ -1758,3 +1758,17 @@ svg.chart { touch-action: pan-y; }
 #gym-head.g-flash { animation: gFlash 1s ease-out; }
 @keyframes gFlash { 30% { box-shadow: 0 0 30px rgba(77, 255, 184, .6); border-color: rgba(77, 255, 184, .9); } }
 @media (prefers-reduced-motion: reduce) { .gcard.g-pop, .g-float, #gym-head.g-flash { animation: none; } }
+/* Salle dans la fenêtre Sport et dans Aujourd'hui */
+.ex-find { margin-top: 10px; display: grid; gap: 10px; }
+.ex-find .g-search { height: 48px; }
+.ex-find .gcard { grid-template-columns: 64px 1fr auto; padding: 8px 10px 8px 8px; }
+.ex-find .g-art { width: 64px; height: 50px; }
+.ex-find .g-svg { width: 62px; height: 48px; }
+.ex-find .g-btn { height: 40px; padding: 0 12px; }
+.g-quick { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+.g-create { margin-top: 2px; }
+.g-art.sm { width: 46px; height: 36px; border-radius: 9px; flex: 0 0 auto; margin-right: 10px; }
+.g-art.sm .g-svg { width: 44px; height: 34px; }
+.gym-done .entry { align-items: center; }
+.gym-done .entry-meta .g-badge { font-size: 10px; padding: 1px 6px; }
+.gym-done .g-groups { grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); }
