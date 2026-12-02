@@ -6,7 +6,7 @@
 
 /* ⚠️ À chaque mise à jour : augmenter ce numéro ICI, dans sw.js
    et dans index.html (?v=...). Le script tests/check-version.js vérifie. */
-const APP_VERSION = '3.10.0';
+const APP_VERSION = '3.11.0';
 
 const STORAGE_KEY = 'monSysteme.save';
 const SCHEMA = 1;
@@ -61,6 +61,41 @@ const RANKS = [
   { letter: 'A', minLevel: 50, title: 'Charisme de rang A' },
   { letter: 'S', minLevel: 70, title: 'Charisme de rang S' },
 ];
+
+/* ---------- Salle (Basic-Fit) : les machines ----------
+   [id, nom, groupe, muscle travaillé, difficulté 1-3, objectif, dessin, mots-clés pour la recherche] */
+const GYM_GROUPS = [
+  { key: 'dos', label: 'Dos', icon: '🦅', syn: ['dos', 'dorsaux', 'dorsal', 'dorsale', 'lats', 'back'] },
+  { key: 'pecs', label: 'Pecs', icon: '🛡️', syn: ['pecs', 'pec', 'pecto', 'pectoraux', 'pectoral', 'pectorale', 'poitrine', 'torse', 'chest'] },
+  { key: 'abdos', label: 'Abdos', icon: '🔥', syn: ['abdos', 'abdo', 'abdominaux', 'abdominal', 'ventre', 'obliques', 'sangle', 'abs', 'gainage'] },
+  { key: 'bras', label: 'Bras', icon: '💪', syn: ['bras', 'biceps', 'bicep', 'triceps', 'tricep', 'arms'] },
+];
+const GYM_DIFF = { 1: { label: 'Facile', xp: 10, cls: 'd1' }, 2: { label: 'Moyen', xp: 20, cls: 'd2' }, 3: { label: 'Difficile', xp: 35, cls: 'd3' } };
+const GYM_BONUS_XP = 30;      // séance complète : 4 machines du même muscle dans la journée
+const GYM_BONUS_N = 4;
+const GYM_MACHINES = [
+  ['tirage-vertical', 'Tirage vertical', 'dos', 'Grand dorsal', 1, '3 × 12', 'pulldown', 'lat pulldown poulie haute barre'],
+  ['tirage-horizontal', 'Tirage horizontal assis', 'dos', 'Milieu du dos (rhomboïdes)', 1, '3 × 12', 'row', 'rowing poulie basse assis'],
+  ['pullover-poulie', 'Pull-over à la poulie', 'dos', 'Grand dorsal', 2, '3 × 12', 'pullover', 'pullover poulie haute'],
+  ['extension-lombaire', 'Extension lombaire', 'dos', 'Lombaires (bas du dos)', 2, '3 × 15', 'backext', 'lombaires banc bas du dos hyperextension'],
+  ['traction-assistee', 'Traction assistée', 'dos', 'Grand dorsal + biceps', 3, '4 × 8', 'pullup', 'traction tractions pull up assistee'],
+  ['presse-pectorale', 'Presse pectorale', 'pecs', 'Pectoraux', 1, '3 × 12', 'chestpress', 'chest press developpe machine'],
+  ['pec-deck', 'Pec deck / butterfly', 'pecs', 'Pectoraux (intérieur)', 1, '3 × 12', 'pecdeck', 'butterfly ecarte machine'],
+  ['ecarte-poulies', 'Écarté poulies vis-à-vis', 'pecs', 'Pectoraux', 2, '3 × 12', 'cablefly', 'poulie poulies vis a vis cross over ecarte'],
+  ['developpe-smith', 'Développé couché Smith machine', 'pecs', 'Pectoraux + triceps', 2, '4 × 10', 'bench', 'developpe couche smith bench barre guidee'],
+  ['dips-assistes', 'Dips assistés', 'pecs', 'Bas des pectoraux + triceps', 3, '4 × 8', 'dips', 'dips dip assistes barres paralleles'],
+  ['crunch-machine', 'Machine crunch assis', 'abdos', 'Grand droit', 1, '3 × 15', 'crunchmachine', 'crunch machine assis'],
+  ['rotation-buste', 'Rotation du buste', 'abdos', 'Obliques', 1, '3 × 15 par côté', 'rotation', 'rotation torsion buste obliques machine'],
+  ['crunch-poulie', 'Crunch poulie à genoux', 'abdos', 'Grand droit', 2, '3 × 15', 'cablecrunch', 'crunch poulie corde genoux'],
+  ['chaise-romaine', 'Chaise romaine – relevés de jambes', 'abdos', 'Bas des abdos', 2, '3 × 12', 'captain', 'chaise romaine releves releve jambes genoux'],
+  ['banc-decline', 'Banc abdos décliné', 'abdos', 'Grand droit', 3, '4 × 15', 'decline', 'banc decline sit up crunch'],
+  ['biceps-pupitre', 'Machine biceps pupitre', 'bras', 'Biceps', 1, '3 × 12', 'preacher', 'biceps pupitre curl larry scott machine'],
+  ['machine-triceps', 'Machine triceps', 'bras', 'Triceps', 1, '3 × 12', 'tricepsmachine', 'triceps machine extension'],
+  ['triceps-corde', 'Triceps poulie corde', 'bras', 'Triceps', 1, '3 × 12', 'ropepush', 'triceps poulie corde pushdown haute'],
+  ['curl-poulie', 'Curl poulie basse', 'bras', 'Biceps', 2, '3 × 12', 'cablecurl', 'curl biceps poulie basse'],
+  ['dips-triceps', 'Dips assistés triceps', 'bras', 'Triceps', 3, '4 × 8', 'dips', 'dips dip assistes triceps barres'],
+].map(([id, name, group, muscle, diff, sets, art, kw]) => ({ id, name, group, muscle, diff, sets, art, kw }));
+const GYM_BY_ID = Object.fromEntries(GYM_MACHINES.map(m => [m.id, m]));
 
 /* Ce que j'ai mal fait : retire de l'XP et fait baisser les stats concernées */
 const DEFAULT_BAD = [
@@ -143,6 +178,7 @@ function freshState() {
     customFoods: [],  // mes aliments (valeurs d'étiquette) : { id, name, per100:{kcal,p,g,l}, portion, ts, u }
     customExercises: [], // mes exercices : { id, nom, type, coef, ts, u }
     customJunk: [],   // mes produits de malbouffe : { id, e, nom, kcal, ts, u }
+    gym: [],          // salle : machines validées { id, date, m, ts, u } (une par machine et par jour)
     dayScreens: [],   // bilan nutrition de la journée lu sur un screen : { id, date, kcal, p, g, l, ok, op, og, ol, src, appli, ts, u }
     seenReports: [],
     tombstones: {},   // id supprimé → date (pour propager les suppressions entre appareils)
@@ -282,6 +318,10 @@ function sanitizeState(raw) {
   s.customJunk = (Array.isArray(raw.customJunk) ? raw.customJunk : [])
     .filter(x => x && typeof x.nom === 'string' && inR(x.kcal, 1, 5000))
     .map(x => ({ id: typeof x.id === 'string' ? x.id : uid(), e: typeof x.e === 'string' ? x.e.slice(0, 12) : 'autre', nom: x.nom.slice(0, 50), kcal: Math.round(x.kcal), ts: Number.isFinite(x.ts) ? x.ts : 0, u: Number.isFinite(x.u) ? x.u : 0 }));
+  const seenGym = new Set();
+  s.gym = (Array.isArray(raw.gym) ? raw.gym : [])
+    .filter(x => x && isValidKey(x.date) && typeof x.m === 'string' && GYM_BY_ID[x.m] && !seenGym.has(x.date + x.m) && seenGym.add(x.date + x.m))
+    .map(x => ({ id: typeof x.id === 'string' ? x.id : uid(), date: x.date, m: x.m, ts: Number.isFinite(x.ts) ? x.ts : 0, u: Number.isFinite(x.u) ? x.u : 0 }));
   const nb = (v, a, b) => (Number.isFinite(v) && v >= a && v <= b ? Math.round(v * 10) / 10 : 0);
   s.dayScreens = (Array.isArray(raw.dayScreens) ? raw.dayScreens : [])
     .filter(x => x && isValidKey(x.date) && Number.isFinite(x.kcal))
@@ -374,10 +414,11 @@ const bodyXp = () => Math.round((state.body.startWeight - currentWeight()) * BOD
 /* XP des activités : le positif est plafonné par jour (règle n° 1), le négatif compte toujours */
 let _logsXp = { k: '', v: 0, byDay: null };
 function logsXp() {
-  const k = state.logs.length + '|' + state.logs.reduce((s, l) => s + l.xp, 0);
+  const k = state.logs.length + '|' + state.logs.reduce((s, l) => s + l.xp, 0) + '|' + state.gym.map(x => x.date + x.m).join(',');
   if (_logsXp.k === k) return _logsXp.v;
   const pos = new Map(); let neg = 0;
   for (const l of state.logs) { if (l.xp >= 0) pos.set(l.date, (pos.get(l.date) || 0) + l.xp); else neg += l.xp; }
+  for (const [d, x] of gymXpByDay()) pos.set(d, (pos.get(d) || 0) + x); // salle : même plafond par jour
   let v = neg;
   for (const x of pos.values()) v += Math.min(REGLAGES_RANGS.xpMaxParJour, x);
   _logsXp = { k, v, byDay: pos };
@@ -696,9 +737,9 @@ const cf = (key, fallback) => (anim.prev && anim.prev[key] != null ? anim.prev[k
 /* =========================================================
    Navigation
    ========================================================= */
-const TITLES = { home: 'Statut du joueur', today: 'Quêtes du jour', meals: 'Repas & nutrition', stats: 'Statistiques', history: 'Journal des quêtes', settings: 'Réglages' };
+const TITLES = { home: 'Statut du joueur', today: 'Quêtes du jour', gym: 'Salle (Basic-Fit)', meals: 'Repas & nutrition', stats: 'Statistiques', history: 'Journal des quêtes', settings: 'Réglages' };
 let currentTab = 'home';
-const ui = { calMonth: null, selectedDay: null, holoMode: 'now', holoRank: null, day0: false, statsTab: 'stats', chartKey: 'power', chartTf: 'J', photoPose: 'face', mealDay: null, todayDay: null };
+const ui = { calMonth: null, selectedDay: null, holoMode: 'now', holoRank: null, day0: false, statsTab: 'stats', chartKey: 'power', chartTf: 'J', photoPose: 'face', mealDay: null, todayDay: null, gymQ: '' };
 /* Jour affiché dans « Aujourd'hui » : aujourd'hui, ou un jour passé à compléter (30 jours max) */
 const BACKFILL_DAYS = 30;
 const todayView = () => (ui.todayDay && ui.todayDay < todayKey() && ui.todayDay >= addDays(todayKey(), -BACKFILL_DAYS) ? ui.todayDay : todayKey());
@@ -714,7 +755,7 @@ function go(tab) {
 
 function render() {
   const view = $('#view');
-  const fn = { home: renderHome, today: renderToday, meals: renderMeals, stats: renderStatsTab, history: renderHistory, settings: renderSettings }[currentTab];
+  const fn = { home: renderHome, today: renderToday, gym: renderGym, meals: renderMeals, stats: renderStatsTab, history: renderHistory, settings: renderSettings }[currentTab];
   view.innerHTML = fn();
   // entrée "hologramme" : les blocs apparaissent en cascade
   [...view.children].forEach((el, i) => { el.style.setProperty('--i', Math.min(i, 10)); el.classList.add('enter'); });
@@ -783,7 +824,7 @@ function renderHome() {
       </div>
       <div class="bar xp energy"><i class="xp-flow" aria-hidden="true"></i><span style="width:${pct}%" ${anim.prev ? `data-w-from="${anim.prev.level < lv.level ? 0 : anim.prev.level > lv.level ? 100 : anim.prev.pct}"` : ''}></span></div>
       <div class="bar-caption"><span>XP <b data-count-to="${lv.into}" data-count-from="${anim.prev && anim.prev.level === lv.level ? anim.prev.into : lv.into}">${fmtNum(lv.into)}</b> / ${fmtNum(lv.need)}</span><span>Total <b data-count-to="${xp}" data-count-from="${cf('total', xp)}">${fmtNum(xp)}</b></span></div>
-      <div class="xp-split">Quêtes ${fmtNum(state.logs.reduce((t, l) => t + l.xp, 0))} · Nutrition ${nutritionXpTotal(today) >= 0 ? '' : '−'}${fmtNum(Math.abs(nutritionXpTotal(today)))} · Corps ${bodyXp() >= 0 ? '+' : ''}${fmtNum(bodyXp())} · Quête quotidienne ${questXp() >= 0 ? '+' : ''}${fmtNum(questXp())} XP</div>
+      <div class="xp-split">Quêtes ${fmtNum(state.logs.reduce((t, l) => t + l.xp, 0))} · Salle ${fmtNum([...gymXpByDay().values()].reduce((t, x) => t + x, 0))} · Nutrition ${nutritionXpTotal(today) >= 0 ? '' : '−'}${fmtNum(Math.abs(nutritionXpTotal(today)))} · Corps ${bodyXp() >= 0 ? '+' : ''}${fmtNum(bodyXp())} · Quête quotidienne ${questXp() >= 0 ? '+' : ''}${fmtNum(questXp())} XP</div>
     </section>
 
     ${renderNutritionCard(today)}
@@ -961,6 +1002,7 @@ function dailySeries(key, st, today) {
     const perDay = new Map();
     for (const l of state.logs) perDay.set(l.date, (perDay.get(l.date) || 0) + l.xp);
     for (const [d, x] of nutritionXpByDay(today)) perDay.set(d, (perDay.get(d) || 0) + x);
+    for (const [d, x] of gymXpByDay()) perDay.set(d, (perDay.get(d) || 0) + x);
     let cum = 0;
     for (const d of st.history.keys()) { cum += perDay.get(d) || 0; out.push({ d, v: cum }); }
     return out;
@@ -2410,6 +2452,170 @@ function renderNutritionCard(today) {
       <div class="nmeals">${mealRowsHtml(today)}</div>
       ${kcalBar(t, tg)}
     </section>`;
+}
+
+/* =========================================================
+   Salle (Basic-Fit) : recherche, machines, validation, bonus
+   ========================================================= */
+/* XP de la salle par jour : machine Facile 10 / Moyen 20 / Difficile 35, +30 par muscle avec 4 machines validées */
+let _gymCache = { k: '', map: null }, _gymQuiet = false;
+function gymXpByDay() {
+  const k = state.gym.map(x => x.date + x.m).join(',');
+  if (_gymCache.k === k && _gymCache.map) return _gymCache.map;
+  const map = new Map();
+  for (const d of new Set(state.gym.map(x => x.date))) map.set(d, gymDay(d).xp);
+  _gymCache = { k, map };
+  return map;
+}
+function gymDay(date) {
+  const done = state.gym.filter(x => x.date === date && GYM_BY_ID[x.m]);
+  const ids = new Set(done.map(x => x.m));
+  const groups = {};
+  for (const g of GYM_GROUPS) {
+    const ms = done.map(x => GYM_BY_ID[x.m]).filter(m => m.group === g.key);
+    groups[g.key] = { n: ms.length, bonus: ms.length >= GYM_BONUS_N, hard: ms.some(m => m.diff === 3) };
+  }
+  const xp = done.reduce((t, x) => t + GYM_DIFF[GYM_BY_ID[x.m].diff].xp, 0) + Object.values(groups).filter(g => g.bonus).length * GYM_BONUS_XP;
+  return { ids, groups, xp, n: done.length };
+}
+/* Recherche : fautes légères, majuscules, accents, synonymes (pectoraux = pecs, biceps = bras…) */
+const GYM_STOP = new Set('de du des la le les l d a au aux et en sur pour avec machine machines exercice exercices muscle muscles travailler travail je veux faire bosser'.split(' '));
+const gymWords = m => [...new Set(normTxt(m.name + ' ' + m.muscle + ' ' + m.kw).split(' ').filter(w => w.length > 1))];
+function gymTokMatch(w, list) {
+  const sw = stemW(w);
+  const max = w.length >= 7 ? 2 : w.length >= 4 ? 1 : 0;
+  return list.some(v => v === w || stemW(v) === sw || (w.length >= 3 && v.startsWith(w)) || (max && Math.abs(v.length - w.length) <= max && editDist(w, v, max) <= max));
+}
+function gymSearch(q) {
+  const toks = normTxt(q || '').split(' ').filter(w => w && !GYM_STOP.has(w));
+  if (!toks.length) return [];
+  const res = GYM_MACHINES.filter(m => {
+    const g = GYM_GROUPS.find(x => x.key === m.group);
+    const words = gymWords(m);
+    // un mot de muscle (dos, pectoraux, biceps…) → seulement les machines de ce muscle ; sinon on cherche dans les noms
+    return toks.every(w => { const grp = GYM_GROUPS.find(x => gymTokMatch(w, x.syn)); return grp ? grp.key === m.group : gymTokMatch(w, words); });
+  });
+  const gi = k => GYM_GROUPS.findIndex(g => g.key === k);
+  return res.sort((a, b) => a.diff - b.diff || gi(a.group) - gi(b.group) || a.name.localeCompare(b.name, 'fr'));
+}
+/* Petits dessins : un bonhomme sur la machine (trait clair = corps, trait néon = machine) */
+const GYM_ART = {
+  pulldown: 'M62 4V60|M22 10H56|A40 10L62 6|R30 43 18 4|C39 21 4|B39 25V43H52V57|B39 30L30 18L26 10|B39 30L48 18L52 10',
+  row: 'R14 45 22 4|M66 38V58|A56 35L76 50|C30 22 4|B30 26L32 44L48 39L62 44|B31 31L44 34L56 35',
+  pullover: 'M72 4V60|A72 8L50 32|C34 13 4|B34 17L36 38L32 58|B36 38L42 58|B35 22L50 32',
+  backext: 'M30 58L40 46|M40 46L48 52|B20 56L40 46L60 36|C65 32 4|B50 41L54 46',
+  pullup: 'M18 6H66|M22 6V60|M62 6V60|R34 50 16 4|B30 6L36 19|B54 6L48 19|C42 17 4|B42 21V38L40 50|B42 38L46 50',
+  chestpress: 'M24 18V48H40|M58 20V40|C30 13 4|B30 17V44H44V58|B30 27H44L58 28',
+  pecdeck: 'M26 8V32|M58 8V32|M30 47H54|C42 13 4|B42 17V44|B42 24H27V12|B42 24H57V12|B37 44L35 58|B47 44L49 58',
+  cablefly: 'M8 4V60|M76 4V60|A8 8L40 40|A76 8L44 40|C42 13 4|B42 17V40L36 58|B42 40L48 58|B42 24L34 33L40 40|B42 24L50 33L44 40',
+  bench: 'M14 46H66|M18 46V58|M62 46V58|M16 4V60|M64 4V60|A18 26H50|C18 39 4|B22 42H48L56 52L58 58|B30 42V27|B40 42V27',
+  dips: 'M16 30H32|M52 30H68|M22 30V60|M62 30V60|M34 56H50|C42 13 4|B42 17V40L38 50L44 56|B42 22L30 24L26 30|B42 22L54 24L58 30',
+  crunchmachine: 'M27 22L30 48H46|M46 48V58|C41 21 4|B32 46Q33 32 40 26|B38 30L48 24|B46 48H56V58',
+  rotation: 'M30 48H50|M40 48V58|R50 18 8 14|C40 13 4|B40 17V44|B40 26L52 24|B40 30L52 30|B44 44L46 58',
+  cablecrunch: 'M70 4V60|A70 6L56 30|B26 58L40 56V40|B40 40Q48 30 56 34|C59 38 4|B52 34L56 30',
+  captain: 'M50 6V40|M36 22H52|M44 40V60|C46 12 4|B46 16V36|B46 21L38 22|B46 36L32 34L30 44',
+  decline: 'M12 52L66 28|M20 50V60|M58 32V60|C32 20 4|B66 28L50 34|B50 34Q40 31 35 24|B42 30L36 28',
+  preacher: 'M30 42L46 30|M36 42V58|C26 15 4|B26 19V44H38V58|B28 25L42 33L44 19',
+  tricepsmachine: 'M24 16V46H40|M62 26L46 44|C32 13 4|B32 17V44H44V58|B32 24L36 34L46 44',
+  ropepush: 'M66 4V60|A64 8L46 39|C36 11 4|B36 15L38 38L34 58|B38 38L44 58|B37 21L41 31L46 39',
+  cablecurl: 'M68 4V60|A68 56L48 28|C34 11 4|B34 15L36 38L32 58|B36 38L42 58|B35 21L38 31L48 28',
+};
+function gymArt(kind) {
+  const parts = (GYM_ART[kind] || '').split('|').map(x => {
+    const t = x[0], d = x.slice(1);
+    if (t === 'C') { const [cx, cy, r] = d.split(' '); return `<circle cx="${cx}" cy="${cy}" r="${r}" class="ga-h"/>`; }
+    if (t === 'R') { const [x0, y0, w, h] = d.split(' '); return `<rect x="${x0}" y="${y0}" width="${w}" height="${h}" rx="1.5" class="ga-m"/>`; }
+    return `<path d="M${d.replace(/^M/, '')}" class="${t === 'B' ? 'ga-b' : t === 'A' ? 'ga-c' : 'ga-m'}"/>`;
+  }).join('');
+  return `<svg class="g-svg" viewBox="0 0 84 64" aria-hidden="true"><path d="M4 61H80" class="ga-f"/>${parts}</svg>`;
+}
+function gymCardHtml(m, day, j = 0) {
+  const done = day.ids.has(m.id), D = GYM_DIFF[m.diff], g = GYM_GROUPS.find(x => x.key === m.group);
+  return `
+    <div class="gcard ${D.cls} ${done ? 'done' : ''} ${_gymQuiet ? '' : 'casc'}" style="--j:${Math.min(j, 12)}" data-gm="${m.id}">
+      <div class="g-art">${gymArt(m.art)}</div>
+      <div class="g-main">
+        <b class="g-name">${esc(m.name)}</b>
+        <span class="g-mus">${g.icon} ${esc(m.muscle)}</span>
+        <div class="g-meta"><span class="g-badge ${D.cls}">${D.label}</span><span class="g-sets">🎯 ${esc(m.sets)}</span><span class="g-xp">+${D.xp} XP</span></div>
+      </div>
+      ${done ? `<div class="g-ok"><span>✓ Validé</span><button type="button" class="g-undo" data-gym-undo="${m.id}">annuler</button></div>` : `<button type="button" class="g-btn" data-gym-ok="${m.id}">Valider</button>`}
+    </div>`;
+}
+function gymResultsHtml(q) {
+  const day = gymDay(todayKey());
+  const res = gymSearch(q);
+  if (!normTxt(q || '')) return `<p class="small muted g-hint">Écris un muscle (dos, pecs, abdos, bras…) ou une machine (tirage, poulie, dips…). Ou touche un muscle ci-dessus.</p>`;
+  if (!res.length) return `<p class="small muted g-hint">Aucune machine pour « ${esc(q)} ». Essaie : dos, pecs, abdos, bras, tirage, poulie, dips.</p>`;
+  let last = 0;
+  return res.map((m, j) => { const sep = m.diff !== last ? `<div class="g-sep ${GYM_DIFF[m.diff].cls}">${GYM_DIFF[m.diff].label}</div>` : ''; last = m.diff; return sep + gymCardHtml(m, day, j); }).join('');
+}
+function gymHeadHtml() {
+  const today = todayKey(), day = gymDay(today);
+  const capped = dayPosXp(today) > REGLAGES_RANGS.xpMaxParJour;
+  return `
+      <div class="panel-head"><div class="panel-title">🏋️ Séance du jour</div><div class="g-dayxp">${day.xp ? '+' + fmtNum(day.xp) + ' XP' : '0 XP'}</div></div>
+      <div class="g-groups">${GYM_GROUPS.map(g => { const x = day.groups[g.key]; return `
+        <button type="button" class="g-grp ${x.bonus ? 'bonus' : ''} ${ui.gymQ && normTxt(ui.gymQ) === normTxt(g.label) ? 'on' : ''}" data-gym-chip="${g.label}">
+          <span>${g.icon} ${g.label}</span><b>${Math.min(x.n, GYM_BONUS_N)}/${GYM_BONUS_N}</b><i style="width:${Math.min(100, (x.n / GYM_BONUS_N) * 100)}%"></i>
+        </button>`; }).join('')}</div>
+      <p class="small faint" style="margin:8px 0 0">4 machines du même muscle dans la journée = séance complète <b>+${GYM_BONUS_XP} XP</b>. Une validation par machine et par jour.${capped ? ` <span class="decay-warn">Plafond du jour atteint (${REGLAGES_RANGS.xpMaxParJour} XP) : le reste ne compte plus pour le niveau.</span>` : ''}</p>`;
+}
+function renderGym() {
+  return `
+    <section class="panel gym-top">
+      <div class="g-title"><span class="g-tag">[SYSTÈME] DONJON · BASIC-FIT</span><b>Choisis ta cible</b></div>
+      <label class="g-search"><span aria-hidden="true">⌕</span><input id="gym-q" type="search" inputmode="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="dos, pecs, abdos, bras, tirage, poulie…" value="${esc(ui.gymQ || '')}"></label>
+    </section>
+    <section class="panel" id="gym-head">${gymHeadHtml()}</section>
+    <div id="gym-results" class="g-list">${gymResultsHtml(ui.gymQ || '')}</div>`;
+}
+function refreshGym() {
+  const r = $('#gym-results'), h = $('#gym-head');
+  if (r) r.innerHTML = gymResultsHtml(ui.gymQ || '');
+  if (h) h.innerHTML = gymHeadHtml();
+}
+function validateGym(id) {
+  const m = GYM_BY_ID[id], today = todayKey();
+  if (!m) return;
+  if (state.gym.some(x => x.date === today && x.m === id)) { toast('Déjà validée', 'Une seule validation par machine et par jour.', 'warn'); return; }
+  const lvBefore = levelInfo(totalXp()), before = gymDay(today), capBefore = dayPosXp(today);
+  state.gym.push({ id: uid(), date: today, m: id, ts: Date.now(), u: Date.now() });
+  save();
+  const after = gymDay(today), lvAfter = levelInfo(totalXp());
+  _gymQuiet = true; refreshGym(); _gymQuiet = false;
+  // petite animation : la carte s'illumine et « +XP » s'envole
+  const nc = $(`[data-gm="${id}"]`);
+  if (nc) {
+    nc.classList.add('g-pop');
+    const f = document.createElement('div'); f.className = 'g-float'; f.textContent = `+${GYM_DIFF[m.diff].xp} XP`; nc.appendChild(f);
+    setTimeout(() => f.remove(), 1300);
+  }
+  sfx('success'); haptic();
+  const g = after.groups[m.group], gl = GYM_GROUPS.find(x => x.key === m.group);
+  const capNote = capBefore >= REGLAGES_RANGS.xpMaxParJour ? ' · plafond du jour atteint, ne compte plus pour le niveau' : '';
+  if (g.bonus && !before.groups[m.group].bonus) {
+    if (g.hard) {
+      // grosse animation : séance complète AVEC la machine difficile
+      setTimeout(() => celebrate({ kind: 'win', icon: '🏋️', title: 'SÉANCE COMPLÈTE', big: `+${GYM_BONUS_XP} XP`, sub: `${gl.label} · 4 machines dont une Difficile`, lines: ['Le Système reconnaît ton effort. Ton corps s’adapte.'] }), 500);
+    } else {
+      toast('Séance complète !', `${gl.icon} ${gl.label} · 4 machines · bonus +${GYM_BONUS_XP} XP${capNote}`);
+      const hd = $('#gym-head'); if (hd) { hd.classList.remove('g-flash'); void hd.offsetWidth; hd.classList.add('g-flash'); }
+    }
+  } else toast(`${m.name} validée`, `+${GYM_DIFF[m.diff].xp} XP · ${gl.label} ${Math.min(g.n, GYM_BONUS_N)}/${GYM_BONUS_N}${g.n < GYM_BONUS_N ? ` (encore ${GYM_BONUS_N - g.n} pour le bonus)` : ''}${capNote}`);
+  if (lvAfter.level > lvBefore.level) {
+    const rb = rankFor(lvBefore.level), ra = rankFor(lvAfter.level);
+    setTimeout(() => showLevelUp(lvAfter.level, ra.letter !== rb.letter ? ra : null), g.bonus && g.hard ? 2600 : 1100);
+  }
+}
+function undoGym(id) {
+  const today = todayKey(), m = GYM_BY_ID[id];
+  const rec = state.gym.find(x => x.date === today && x.m === id);
+  if (!rec || !m) return;
+  tomb(rec.id);
+  state.gym = state.gym.filter(x => x !== rec);
+  save(); _gymQuiet = true; refreshGym(); _gymQuiet = false;
+  toast('Validation annulée', `${m.name} · −${GYM_DIFF[m.diff].xp} XP`);
 }
 
 /* ---------- Bilan de la journée par screen ---------- */
@@ -4417,7 +4623,8 @@ function monthReport(ym, today) {
   const end = lastDay < today ? lastDay : today;
   const logs = state.logs.filter(l => l.date >= first && l.date <= end);
   const nd = [...nutritionDays(today)].filter(d => d >= first && d <= end);
-  const xp = logs.reduce((s, l) => s + l.xp, 0) + [...nutritionXpByDay(today)].filter(([d]) => d >= first && d <= end).reduce((t, [, x]) => t + x, 0);
+  const xp = logs.reduce((s, l) => s + l.xp, 0) + [...nutritionXpByDay(today)].filter(([d]) => d >= first && d <= end).reduce((t, [, x]) => t + x, 0)
+    + [...gymXpByDay()].filter(([d]) => d >= first && d <= end).reduce((t, [, x]) => t + x, 0);
   const byAct = new Map();
   for (const l of logs) {
     const k = l.activityId || l.name;
@@ -5834,6 +6041,12 @@ document.addEventListener('click', e => {
   if (md && !md.disabled) { ui.mealDay = addDays(ui.mealDay || todayKey(), +md.dataset.mealDay); if (ui.mealDay >= todayKey()) ui.mealDay = null; return render(); }
   const af = t.closest('#view [data-add-food]');
   if (af) { loadCiqual().catch(() => {}); return openFoodSheet(af.dataset.addFood); }
+  const gok = t.closest('#view [data-gym-ok]');
+  if (gok) { validateGym(gok.dataset.gymOk); return; }
+  const gun = t.closest('#view [data-gym-undo]');
+  if (gun) { undoGym(gun.dataset.gymUndo); return; }
+  const gch = t.closest('#view [data-gym-chip]');
+  if (gch) { ui.gymQ = normTxt(ui.gymQ) === normTxt(gch.dataset.gymChip) ? '' : gch.dataset.gymChip; const inp = $('#gym-q'); if (inp) inp.value = ui.gymQ; refreshGym(); haptic(); return; }
   const scb = t.closest('#view [data-screen]');
   if (scb) { pickScreen(scb.dataset.screen); return; }
   const sce = t.closest('#view [data-screen-edit]');
@@ -5917,6 +6130,11 @@ document.addEventListener('click', e => {
     if (a === 'import') return $('#import-file').click();
     if (a === 'reset') return resetAll();
   }
+});
+
+/* Salle : la recherche se met à jour à chaque lettre (sans tout redessiner, le clavier reste ouvert) */
+document.addEventListener('input', e => {
+  if (e.target.id === 'gym-q') { ui.gymQ = e.target.value; _gymQuiet = true; refreshGym(); _gymQuiet = false; }
 });
 
 document.addEventListener('change', e => {
@@ -6035,7 +6253,7 @@ function mergeStates(a, b, preferB = false) {
     const keep = (arr, t) => arr.filter(x => (x.ts || x.u || 0) > newer.replacedAt && !t[x.id]);
     const out = JSON.parse(JSON.stringify(newer));
     // on garde quand même ce que l'autre appareil a ajouté APRÈS la remise à zéro
-    for (const k of ['logs', 'meals', 'weights', 'journals', 'bilans', 'reps', 'customFoods', 'customExercises', 'customJunk', 'dayScreens']) {
+    for (const k of ['logs', 'meals', 'weights', 'journals', 'bilans', 'reps', 'customFoods', 'customExercises', 'customJunk', 'dayScreens', 'gym']) {
       const ids = new Set(out[k].map(x => x.id));
       out[k] = (out[k] || []).concat(keep(older[k] || [], out.tombstones).filter(x => !ids.has(x.id)));
     }
@@ -6083,6 +6301,7 @@ function mergeStates(a, b, preferB = false) {
     customExercises: union(a.customExercises || [], b.customExercises || []),
     customJunk: union(a.customJunk || [], b.customJunk || []),
     dayScreens: oneByDate(union(a.dayScreens || [], b.dayScreens || [])),
+    gym: (() => { const m = new Map(); for (const x of union(a.gym || [], b.gym || [])) { const k = x.date + '|' + x.m, c = m.get(k); if (!c || (x.u || x.ts || 0) > (c.u || c.ts || 0)) m.set(k, x); } return [...m.values()]; })(),
   };
 }
 
