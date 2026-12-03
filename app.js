@@ -6,7 +6,7 @@
 
 /* ⚠️ À chaque mise à jour : augmenter ce numéro ICI, dans sw.js
    et dans index.html (?v=...). Le script tests/check-version.js vérifie. */
-const APP_VERSION = '3.12.0';
+const APP_VERSION = '3.13.0';
 
 const STORAGE_KEY = 'monSysteme.save';
 const SCHEMA = 1;
@@ -135,7 +135,12 @@ const daysBetween = (a, b) => {
   const [y2, m2, d2] = b.split('-').map(Number);
   return Math.round((Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / 86400000);
 };
-const todayKey = () => dateKey(new Date());
+/* La journée du Système va de 4 h du matin à 4 h du matin : ce que tu notes à 1 h du matin
+   compte pour la journée que tu es en train de finir (pas d'oubli ni de pénalité à tort). */
+const DAY_START_HOUR = 4;
+const todayKey = () => dateKey(new Date(Date.now() - DAY_START_HOUR * 3600e3));
+/* heure dans la journée du Système (1 h du matin = 25 h) */
+const dayHour = () => { const d = new Date(), h = d.getHours() + d.getMinutes() / 60; return h < DAY_START_HOUR ? h + 24 : h; };
 const mondayOf = k => { const d = parseKey(k); const dow = (d.getDay() + 6) % 7; d.setDate(d.getDate() - dow); return dateKey(d); };
 const isValidKey = k => typeof k === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(k) && !isNaN(parseKey(k));
 
@@ -202,6 +207,7 @@ function sanitizeState(raw) {
   s.seenReports = Array.isArray(raw.seenReports) ? raw.seenReports.filter(x => typeof x === 'string').slice(-48) : [];
   s.settingsAt = Number.isFinite(raw.settingsAt) ? raw.settingsAt : 0;
   s.replacedAt = Number.isFinite(raw.replacedAt) ? raw.replacedAt : 0;
+  s.migDay4 = raw.migDay4 === true;
   s.tombstones = {};
   if (raw.tombstones && typeof raw.tombstones === 'object') {
     const yearAgo = Date.now() - 400 * 86400000;
@@ -2410,7 +2416,7 @@ function kcalRing(eaten, target) {
    low = pas assez mangé pour l'heure, ok = objectif atteint, over = dépassé, run = en cours */
 function nutriStatus(date, t, tg) {
   const today = todayKey();
-  const h = date < today ? 24 : new Date().getHours() + new Date().getMinutes() / 60;
+  const h = date < today ? 24 : Math.min(24, dayHour());
   const expected = Math.max(0, Math.min(1, (h - 7) / 14)); // 7 h → 0 %, 21 h → 100 %
   if (t.kcal > tg.kcal + 100) return { k: 'over', icon: '⚠️', title: 'LIMITE DÉPASSÉE', msg: `${fmtNum(t.kcal - tg.kcal)} kcal au-dessus de l'objectif. Le Système te pénalise : pas de quête nutrition aujourd'hui.` };
   if (t.kcal >= tg.kcal - 300) {
@@ -2673,6 +2679,7 @@ function screenPanelHtml(day, compact = false) {
         ${row('Lipides', sc.l, goals.l, 'g', 'ml', P('l'))}
       </div>
       <p class="small faint" style="margin:8px 0 0">${sc.src === 'ia' ? '🤖 Lu sur le screen (IA)' : sc.src === 'ocr' ? '🔎 Lu sur le screen' : '✍️ Chiffres saisis'}${sc.appli ? ' · ' + esc(sc.appli) : ''}${sc.ok > 0 ? ' · objectifs de ton appli' : ' · objectifs de l’app'}</p>
+      ${!compact && day === today && addDays(day, -1) >= SCREEN_START && !screenFor(addDays(day, -1)) ? `<button type="button" class="btn small ghost block" style="margin-top:8px" data-screen-move="${day}">↺ C'était le bilan d'hier ? Le mettre sur hier</button>` : ''}
       ${compact ? '' : `<div class="btn-row" style="margin-top:10px"><button class="btn small" data-screen="${day}">📸 Nouveau screen</button><button class="btn small" data-screen-edit="${day}">✍️ Corriger</button><button class="btn small ghost" data-screen-del="${day}">✕</button></div>`}
     </section>`;
 }
@@ -2772,7 +2779,7 @@ const fmtQty = (g, liq) => (liq ? fmtL(g) : `${fmtNum(g)} g`);
 
 /* ---------- Ajout d'aliments : on écrit comme on parle, on choisit en touchant ---------- */
 const capFirst = s => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
-const guessMeal = () => { const h = new Date().getHours(); return h < 11 ? 'matin' : h < 15 ? 'midi' : h < 18 ? 'collation' : 'soir'; };
+const guessMeal = () => { const h = dayHour(); return h < 11 ? 'matin' : h < 15 ? 'midi' : h < 18 ? 'collation' : 'soir'; };
 /* Grammes : texte ("150 g") > choix de l'utilisateur > dose du produit > portion habituelle */
 function applyGrams(it) {
   const f = it.cands[it.sel];
@@ -4249,6 +4256,10 @@ function questHistory(today) {
   questHistory._k = today + '|' + start + '|' + questIndex._k; questHistory._v = { done, failed };
   return questHistory._v;
 }
+/* ce qui manquait pour une journée ratée, en clair */
+function questMissing(date) {
+  return dailyQuest(date).goals.filter(g => !g.done).map(g => `${g.icon} ${g.label} ${g.max ? fmtNum(g.cur) + ' min (max ' + fmtNum(g.target) + ')' : fmtNum(g.cur) + '/' + fmtNum(g.target) + (g.unit ? ' ' + g.unit : '')}`).join(' · ');
+}
 const questXp = () => { const h = questHistory(todayKey()); return h.done.size * QUEST_XP - h.failed.size * QUEST_PENALTY_XP; };
 
 /* Orbe d'XP qui s'envole vers la barre de niveau */
@@ -4289,9 +4300,8 @@ function renderQuestWindow(today, day = today) {
   const q = dailyQuest(day);
   const h = questHistory(today);
   const yest = addDays(today, -1);
-  const now = new Date();
-  const minsLeft = (24 * 60) - (now.getHours() * 60 + now.getMinutes());
-  const warn = !past && !q.done && now.getHours() >= 20;
+  const minsLeft = Math.max(0, Math.round((24 + DAY_START_HOUR - dayHour()) * 60)); // jusqu'à 4 h du matin
+  const warn = !past && !q.done && dayHour() >= 20;
   const failedPast = past && !q.done && counts;
   const lv = levelInfo(totalXp());
   return `
@@ -4301,7 +4311,7 @@ function renderQuestWindow(today, day = today) {
       <span class="ml-xp">${fmtNum(lv.into)}/${fmtNum(lv.need)}</span>
     </section>
 
-    ${!past && h.failed.has(yest) ? `<section class="panel penalty-banner"><b>⚠ PÉNALITÉ APPLIQUÉE</b><span>La quête quotidienne d'hier n'a pas été accomplie : −${QUEST_PENALTY_XP} XP et Discipline en baisse.</span><button type="button" class="btn small" style="margin-top:10px" data-today-goto="${yest}">↺ Oubli ? Rattraper hier</button></section>` : ''}
+    ${!past && h.failed.has(yest) ? `<section class="panel penalty-banner"><b>⚠ PÉNALITÉ APPLIQUÉE</b><span>La quête quotidienne d'hier n'a pas été accomplie : −${QUEST_PENALTY_XP} XP et Discipline en baisse.</span><span class="pen-miss">Il manquait : ${esc(questMissing(yest))}</span><button type="button" class="btn small" style="margin-top:10px" data-today-goto="${yest}">↺ Oubli ? Rattraper hier</button></section>` : ''}
     <section class="panel quest-win ${q.done ? 'done' : ''} ${warn ? 'warn' : ''} ${failedPast ? 'failed' : ''}">
       <div class="qw-scan" aria-hidden="true"></div>
       <div class="qw-top"><span class="qw-bang">!</span><b class="qw-title">[QUÊTE QUOTIDIENNE]</b></div>
@@ -4319,8 +4329,8 @@ function renderQuestWindow(today, day = today) {
           ${g.reps ? `<div class="qw-reps casc" style="--j:${i}">${[5, 10, 20, 25].map(n => `<button type="button" data-reps="${n}">+${n}</button>`).join('')}<button type="button" class="undo" data-reps="undo" aria-label="Annuler la dernière série" ${state.reps.some(r => r.date === day) ? '' : 'disabled'}>↶</button></div>` : ''}`; }).join('')}
       </div>
       <div class="qw-reward">${q.done ? `✓ QUÊTE ACCOMPLIE${counts ? ` · +${QUEST_XP} XP obtenus` : ''}` : failedPast ? `✕ QUÊTE RATÉE · −${QUEST_PENALTY_XP} XP` : past ? 'Avant le jour 0 : pas de récompense' : `RÉCOMPENSE : +${QUEST_XP} XP`}</div>
-      ${failedPast ? `<div class="qw-fix">↺ Oubli ? Ajoute ce que tu as fait ce jour-là : si la quête est complète, la pénalité est annulée et tu gagnes +${QUEST_XP + QUEST_PENALTY_XP} XP.</div>` : ''}
-      ${q.done || past ? '' : `<div class="qw-pen ${warn ? 'on' : ''}">⚠ PÉNALITÉ si non accomplie avant minuit : −${QUEST_PENALTY_XP} XP, Discipline en baisse${warn ? ` · reste ${Math.floor(minsLeft / 60)} h ${pad2(minsLeft % 60)}` : ''}</div>`}
+      ${failedPast ? `<div class="qw-fix">Il manquait : ${esc(questMissing(day))}<br>↺ Oubli ? Ajoute ce que tu as fait ce jour-là : si la quête est complète, la pénalité est annulée et tu gagnes +${QUEST_XP + QUEST_PENALTY_XP} XP.</div>` : ''}
+      ${q.done || past ? '' : `<div class="qw-pen ${warn ? 'on' : ''}">⚠ PÉNALITÉ si non accomplie avant 4 h du matin : −${QUEST_PENALTY_XP} XP, Discipline en baisse${warn ? ` · reste ${Math.floor(minsLeft / 60)} h ${pad2(minsLeft % 60)}` : ''}</div>`}
     </section>`;
 }
 
@@ -4872,7 +4882,7 @@ function renderSettings() {
 
     <section class="panel">
       <div class="panel-head"><div class="panel-title">Quête quotidienne</div></div>
-      <p class="small muted" style="margin-top:0">Objectifs du jour. Accomplie = +${QUEST_XP} XP ; ratée à minuit = −${QUEST_PENALTY_XP} XP et Discipline en baisse. Mets 0 pour retirer un objectif.</p>
+      <p class="small muted" style="margin-top:0">Objectifs du jour. Accomplie = +${QUEST_XP} XP ; ratée (la journée se termine à 4 h du matin) = −${QUEST_PENALTY_XP} XP et Discipline en baisse. Mets 0 pour retirer un objectif.</p>
       <div class="btn-row">
         <label class="field"><span>Pompes (nombre)</span><input class="input" data-quest="pushups" inputmode="numeric" value="${state.questCfg.pushups}"></label>
         <label class="field"><span>Sport (min)</span><input class="input" data-quest="sport" inputmode="numeric" value="${state.questCfg.sport}"></label>
@@ -5857,7 +5867,7 @@ function sleepCalc(bed, wake, habit) {
 }
 function openSleepSheet(activity) {
   const habit = state.body.wakeTime || '07:30';
-  const h = new Date().getHours();
+  const h = dayHour();
   openSheet({
     tag: '[SYSTÈME] Sommeil',
     title: `${activity.icon} Couché tard ?`,
@@ -5906,7 +5916,7 @@ function openAlcoholSheet(activity) {
   openSheet({
     tag: '[SYSTÈME] Alcool',
     title: `${activity.icon} Combien de verres ?`,
-    body: `${sheetDayHtml(new Date().getHours() < 15)}
+    body: `${sheetDayHtml(dayHour() < 15)}
       <div class="alc-box"><button type="button" class="fq-btn" data-alc="-1">−</button><div class="alc-n"><b id="alc-n">1</b><span>verre</span></div><button type="button" class="fq-btn" data-alc="1">+</button></div>
       <div class="alc-glasses" id="alc-g"></div>
       <div class="ftot" id="alc-loss"></div>
@@ -6083,6 +6093,12 @@ document.addEventListener('click', e => {
   if (scb) { pickScreen(scb.dataset.screen); return; }
   const sce = t.closest('#view [data-screen-edit]');
   if (sce) { openScreenSheet(sce.dataset.screenEdit, null, null, null); return; }
+  const scm = t.closest('#view [data-screen-move]');
+  if (scm) {
+    const d = scm.dataset.screenMove, sc = screenFor(d), to = addDays(d, -1);
+    if (sc && !screenFor(to)) { sc.date = to; sc.u = Date.now(); save(); render(); toast('Bilan déplacé', `Il compte maintenant pour ${fmtDayLong(to)}.`); }
+    return;
+  }
   const scd = t.closest('#view [data-screen-del]');
   if (scd) {
     const d = scd.dataset.screenDel;
@@ -6258,13 +6274,16 @@ document.addEventListener('change', e => {
 
 // Si l'app reste ouverte après minuit, on rafraîchit l'affichage au retour
 let lastRenderDay = todayKey();
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && todayKey() !== lastRenderDay) {
-    lastRenderDay = todayKey();
-    ui.selectedDay = null; ui.calMonth = null;
-    render();
-  }
-});
+function checkNewDay() {
+  if (todayKey() === lastRenderDay) return;
+  lastRenderDay = todayKey();
+  // nouvelle journée : on repart de zéro à l'écran (les jours d'avant restent dans l'historique)
+  ui.selectedDay = null; ui.calMonth = null; ui.todayDay = null; ui.mealDay = null; ui.gymDate = null; ui.gymQ = '';
+  if (!document.querySelector('#modal-root .overlay')) render();
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkNewDay(); });
+window.addEventListener('focus', checkNewDay);
+setInterval(checkNewDay, 60 * 1000);
 
 /* =========================================================
    SYNCHRONISATION téléphone ↔ ordinateur ↔ site
@@ -6499,7 +6518,32 @@ function scanSweep() {
   sc.classList.remove('go'); void sc.offsetWidth; sc.classList.add('go');
 }
 
+/* Une seule fois : ce qui a été noté entre minuit et 4 h du matin (avec la date du calendrier)
+   revient à la journée que tu finissais. Les pénalités d'oubli fausses disparaissent. */
+function migrateDayStart() {
+  if (state.migDay4) return 0;
+  let moved = 0;
+  const lateNight = x => Number.isFinite(x.ts) && x.ts > 0 && new Date(x.ts).getHours() < DAY_START_HOUR && x.date === dateKey(new Date(x.ts));
+  const move = (arr, onePerDay, sameKey) => {
+    for (const x of arr) {
+      if (!lateNight(x)) continue;
+      const to = addDays(x.date, -1);
+      if (to < state.startDate) continue;
+      if (onePerDay && arr.some(y => y !== x && y.date === to)) continue;
+      if (sameKey && arr.some(y => y !== x && y.date === to && sameKey(y) === sameKey(x))) continue;
+      x.date = to; if ('u' in x) x.u = Date.now(); moved++;
+    }
+  };
+  move(state.logs); move(state.meals); move(state.reps);
+  move(state.bilans, true); move(state.journals, true); move(state.dayScreens, true);
+  move(state.gym, false, y => y.m);
+  state.migDay4 = true;
+  save();
+  return moved;
+}
+
 async function start() {
+  const movedLate = migrateDayStart();
   buildParticles();
   $('#app-version').textContent = APP_VERSION;
   initSurpass();
@@ -6509,6 +6553,7 @@ async function start() {
   await loadPhotos();
   if (photos.length) render();
   setTimeout(maybeShowMonthReport, 900);
+  if (movedLate) setTimeout(() => toast('Journées corrigées', `${movedLate} chose${movedLate > 1 ? 's' : ''} notée${movedLate > 1 ? 's' : ''} après minuit ${movedLate > 1 ? 'reviennent' : 'revient'} à la bonne journée (la journée se termine maintenant à 4 h du matin).`), 1500);
   window.Sync.refreshDot();
   if (window.Sync.enabled) window.Sync.now();
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && window.Sync.enabled) window.Sync.now(); });

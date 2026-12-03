@@ -1772,3 +1772,4 @@ svg.chart { touch-action: pan-y; }
 .gym-done .entry { align-items: center; }
 .gym-done .entry-meta .g-badge { font-size: 10px; padding: 1px 6px; }
 .gym-done .g-groups { grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); }
+.penalty-banner .pen-miss { display: block; margin-top: 6px; font-size: 13px; color: #ffd27a; }
