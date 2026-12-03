@@ -1796,3 +1796,43 @@ svg.chart { touch-action: pan-y; }
 .efr-txt b { font-size: 15px; }
 .efr-txt small { font-size: 12px; color: var(--text-dim); }
 .efr-add { flex: 0 0 auto; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; font-size: 18px; font-weight: 800; color: var(--neon-2, #38c8ff); border: 1px solid rgba(56, 200, 255, .5); }
+
+/* =========================================================
+   XP qui brille (onglet Aujourd'hui) — --g = 0 (éteint) → 1 (trésor ultime)
+   Animations légères : transform et opacity seulement (fluide sur iPhone)
+   ========================================================= */
+.xpg-wrap { position: relative; display: flex; flex-direction: column; align-items: flex-end; gap: 0; flex: 0 0 auto; }
+.xpg { position: relative; display: inline-flex; align-items: center; justify-content: center; padding: 10px 6px; isolation: isolate; --c: 110, 118, 130; }
+.xpg-num.day-xp { position: relative; z-index: 2; padding: 0 2px; color: rgb(var(--c));
+  text-shadow: 0 0 var(--blur1, 2px) rgba(var(--c), var(--a1, .15)), 0 0 var(--blur2, 4px) rgba(var(--c), var(--a2, 0)); transition: color .3s; }
+.xpg-num.day-xp.neg { color: #ff7d94; text-shadow: 0 0 10px rgba(255, 77, 109, .7); }
+/* halo qui respire */
+.xpg-halo { position: absolute; z-index: 0; inset: -60% -30%; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(closest-side, rgba(var(--c), .55), rgba(var(--c), .18) 55%, transparent 72%);
+  opacity: calc(var(--g) * .95); animation: xpgBreath var(--dur, 3s) ease-in-out infinite; will-change: transform, opacity; }
+@keyframes xpgBreath { 0%, 100% { transform: scale(.86); } 50% { transform: scale(1.08); } }
+/* reflet qui passe sur le chiffre (dès ~100 XP) */
+.xpg-shine-box { position: absolute; inset: 0; overflow: hidden; border-radius: 6px; pointer-events: none; }
+.xpg-shine { position: absolute; top: -20%; bottom: -20%; left: 0; width: 40%; pointer-events: none;
+  background: linear-gradient(100deg, transparent, rgba(255, 255, 255, .85), transparent); mix-blend-mode: overlay;
+  opacity: calc((var(--g) - .2) * 1.4); transform: translateX(-160%); animation: xpgShine calc(var(--dur, 3s) * 1.3) ease-in-out infinite; }
+@keyframes xpgShine { 0%, 35% { transform: translateX(-160%); } 75%, 100% { transform: translateX(320%); } }
+/* étincelles qui scintillent (dès 300 XP, de plus en plus nombreuses) */
+.xpg-sparks { position: absolute; inset: 0; z-index: 3; pointer-events: none; opacity: var(--sp, 0); }
+.xpg-sparks i { position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; transform: scale(0); animation: xpgTwinkle 2.2s ease-in-out infinite; animation-delay: var(--d);
+  background: radial-gradient(circle, #fff 0 18%, rgba(var(--c), .9) 30%, transparent 62%); }
+.xpg-sparks i::before, .xpg-sparks i::after { content: ''; position: absolute; left: 50%; top: 50%; width: 16px; height: 2px; margin: -1px 0 0 -8px; border-radius: 2px;
+  background: linear-gradient(90deg, transparent, #fff, transparent); }
+.xpg-sparks i::after { transform: rotate(90deg); }
+@keyframes xpgTwinkle { 0%, 100% { transform: scale(0) rotate(0); opacity: 0; } 45% { transform: scale(1.15) rotate(45deg); opacity: 1; } 70% { transform: scale(.4) rotate(80deg); opacity: .6; } }
+/* rayons « objet légendaire » (dès 800 XP) */
+.xpg-rays { position: absolute; z-index: 0; left: calc(50% - 110px); top: calc(50% - 110px); width: 220px; height: 220px; pointer-events: none; border-radius: 50%;
+  background: repeating-conic-gradient(from 0deg, rgba(var(--c), .38) 0deg 7deg, transparent 7deg 24deg);
+  -webkit-mask: radial-gradient(closest-side, #000 25%, transparent 72%); mask: radial-gradient(closest-side, #000 25%, transparent 72%);
+  opacity: calc(var(--ray, 0) * .9); animation: xpgSpin 14s linear infinite; will-change: transform; }
+@keyframes xpgSpin { to { transform: rotate(360deg); } }
+.xpg:not(.lit) .xpg-halo, .xpg:not(.lit) .xpg-shine, .xpg:not(.lit) .xpg-rays { animation: none; }
+/* bouton 🔊 / 🔇 */
+.xpg-snd { position: relative; z-index: 4; flex: 0 0 auto; height: 28px; min-width: 40px; padding: 0 10px; margin-top: -4px; border-radius: 14px; border: 1px solid var(--line); background: rgba(3, 8, 18, .7); font-size: 13px; line-height: 1; opacity: .75; }
+.xpg-snd.on { opacity: 1; border-color: rgba(var(--c, 56, 200, 255), .7); box-shadow: 0 0 10px rgba(56, 200, 255, .35); }
+@media (prefers-reduced-motion: reduce) { .xpg-halo, .xpg-shine, .xpg-sparks i, .xpg-rays { animation: none !important; } .xpg-sparks i { transform: scale(.8); opacity: .8; } }

@@ -6,7 +6,7 @@
 
 /* ⚠️ À chaque mise à jour : augmenter ce numéro ICI, dans sw.js
    et dans index.html (?v=...). Le script tests/check-version.js vérifie. */
-const APP_VERSION = '3.14.0';
+const APP_VERSION = '3.15.0';
 
 const STORAGE_KEY = 'monSysteme.save';
 const SCHEMA = 1;
@@ -686,6 +686,169 @@ function sfx(kind) {
     }
   } catch (_) {}
 }
+/* =========================================================
+   XP qui brille et qui « sonne » (onglet Aujourd'hui)
+   Paliers : [XP, lumière 0→1, volume 0→1, richesse du son 0→1]. Entre deux paliers tout monte en douceur.
+   ========================================================= */
+const XPG_STEPS = [[0, 0, 0, 0], [29, 0, 0, 0], [30, 0.08, 0.05, 0], [100, 0.25, 0.12, 0.15], [200, 0.42, 0.2, 0.3], [300, 0.58, 0.3, 0.45],
+  [500, 0.74, 0.45, 0.6], [800, 0.88, 0.65, 0.8], [1000, 1, 0.9, 1]];
+function xpGlowLevel(xp) {
+  xp = Math.max(0, xp || 0);
+  if (xp >= 1000) return { g: 1, v: 0.9, r: 1 };
+  for (let i = 1; i < XPG_STEPS.length; i++) {
+    const [x1, g1, v1, r1] = XPG_STEPS[i], [x0, g0, v0, r0] = XPG_STEPS[i - 1];
+    if (xp <= x1) { const k = x1 === x0 ? 1 : (xp - x0) / (x1 - x0); return { g: g0 + (g1 - g0) * k, v: v0 + (v1 - v0) * k, r: r0 + (r1 - r0) * k }; }
+  }
+  return { g: 1, v: 0.9, r: 1 };
+}
+/* couleur : gris terne → bleu néon → blanc éclatant → or légendaire → or blanc (trésor ultime) */
+const XPG_COLORS = [[0, [110, 118, 130]], [0.08, [96, 150, 190]], [0.3, [56, 200, 255]], [0.6, [150, 232, 255]], [0.85, [255, 214, 120]], [1, [255, 244, 196]]];
+function xpgColor(g) {
+  for (let i = 1; i < XPG_COLORS.length; i++) {
+    const [a, ca] = XPG_COLORS[i - 1], [b, cb] = XPG_COLORS[i];
+    if (g <= b) { const k = (g - a) / (b - a); return ca.map((c, j) => Math.round(c + (cb[j] - c) * k)); }
+  }
+  return XPG_COLORS[XPG_COLORS.length - 1][1];
+}
+const XPG_SPARKS = [[4, 14], [98, 8], [18, -12], [86, 102], [52, -20], [2, 74], [100, 64], [32, 106], [72, -14], [10, -6], [92, -4], [12, 100], [62, 110], [104, 34]];
+function xpGlowHtml(xp) {
+  return `
+        <div class="xpg-wrap">
+          <div class="xpg" id="xp-glow" data-xp="${Math.round(xp)}" style="--g:0">
+            <span class="xpg-halo" aria-hidden="true"></span><span class="xpg-rays" aria-hidden="true"></span>
+            <span class="xpg-sparks" aria-hidden="true">${XPG_SPARKS.map(([x, y], i) => `<i style="left:${x}%;top:${y}%;--d:${((i * 0.37) % 2.2).toFixed(2)}s"></i>`).join('')}</span>
+            <div class="day-xp xpg-num ${xp < 0 ? 'neg' : ''}">${xp >= 0 ? '+' : '−'}${fmtNum(Math.abs(xp))} XP<span class="xpg-shine-box" aria-hidden="true"><span class="xpg-shine"></span></span></div>
+          </div>
+          <button type="button" class="xpg-snd ${prefs.xpSound ? 'on' : ''}" data-xp-sound="1" aria-label="${prefs.xpSound ? 'Couper le son de l’XP' : 'Activer le son de l’XP'}">${prefs.xpSound ? '🔊' : '🔇'}</button>
+        </div>`;
+}
+let _xpgShown = null, _xpgRaf = 0;
+function xpgApply(el, g) {
+  const [r, gg, b] = xpgColor(g);
+  const st = el.style;
+  st.setProperty('--g', g.toFixed(3));
+  st.setProperty('--c', `${r}, ${gg}, ${b}`);
+  st.setProperty('--blur1', (2 + 14 * g).toFixed(1) + 'px');
+  st.setProperty('--blur2', (4 + 34 * g).toFixed(1) + 'px');
+  st.setProperty('--a1', (0.15 + 0.75 * g).toFixed(3));
+  st.setProperty('--a2', (0.85 * g).toFixed(3));
+  st.setProperty('--sp', g >= 0.5 ? Math.min(1, (g - 0.5) * 3).toFixed(3) : '0'); // étincelles dès 300 XP
+  st.setProperty('--ray', g >= 0.8 ? Math.min(1, (g - 0.8) * 5).toFixed(3) : '0'); // rayons légendaires dès 800 XP
+  st.setProperty('--dur', (3.2 - 1.6 * g).toFixed(2) + 's');
+  // nombre d'étincelles visibles : de 0 (sous 300 XP) à 14 (1000 XP)
+  const n = g >= 0.5 ? Math.round(4 + 10 * Math.min(1, (g - 0.5) / 0.5)) : 0;
+  el.querySelectorAll('.xpg-sparks i').forEach((x, i) => { x.style.display = i < n ? '' : 'none'; });
+  el.classList.toggle('lit', g > 0.02);
+}
+/* après chaque affichage : la lumière glisse en douceur vers le nouveau niveau (pas de saut) */
+function xpGlowMount() {
+  const el = document.getElementById('xp-glow');
+  cancelAnimationFrame(_xpgRaf);
+  if (!el) { xpSoundSync(); return; }
+  const target = xpGlowLevel(+el.dataset.xp).g;
+  const from = _xpgShown == null ? 0 : _xpgShown;
+  const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const t0 = performance.now(), dur = reduce || Math.abs(target - from) < 0.002 ? 0 : 1200;
+  const step = now => {
+    const k = dur ? Math.min(1, (now - t0) / dur) : 1, e = 1 - Math.pow(1 - k, 3);
+    _xpgShown = from + (target - from) * e;
+    xpgApply(el, _xpgShown);
+    if (k < 1) _xpgRaf = requestAnimationFrame(step);
+  };
+  step(t0);
+  xpSoundSync();
+}
+
+/* Le son : un scintillement cristallin (clochettes aiguës + écho), toujours le même motif en boucle.
+   Plus d'XP = plus fort, plus de notes et plus d'écho. Créé en code (Web Audio), aucun fichier. */
+const XpSound = (() => {
+  let ctx = null, master, bus, delay, fb, wet, comp, analyser, timer = null, playing = false, lvl = { v: 0, r: 0 };
+  const NOTES = [2093, 2637, 3136, 3520, 4186, 3951, 5274, 4699, 6272]; // do7 mi7 sol7 la7 do8 si7 mi8 ré8 sol8
+  function graph() {
+    if (ctx) return true;
+    try { ctx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); } catch (_) { return false; }
+    audioCtx = ctx;
+    comp = ctx.createDynamicsCompressor(); comp.threshold.value = -10; comp.ratio.value = 6;
+    master = ctx.createGain(); master.gain.value = 0;
+    analyser = ctx.createAnalyser(); analyser.fftSize = 2048;
+    bus = ctx.createGain();
+    delay = ctx.createDelay(1); delay.delayTime.value = 0.23;
+    fb = ctx.createGain(); fb.gain.value = 0.3;
+    wet = ctx.createGain(); wet.gain.value = 0.3;
+    bus.connect(master); bus.connect(delay); delay.connect(fb); fb.connect(delay); delay.connect(wet); wet.connect(master);
+    master.connect(comp); comp.connect(analyser); analyser.connect(ctx.destination);
+    return true;
+  }
+  function shimmer(t) {
+    const n = 3 + Math.round(lvl.r * 6); // 3 notes → 9 notes
+    const len = 0.7 + lvl.r * 0.9;
+    for (let i = 0; i < n; i++) {
+      const at = t + i * 0.055 + Math.random() * 0.015, f = NOTES[i] * (1 + (Math.random() - 0.5) * 0.004);
+      const o = ctx.createOscillator(), o2 = ctx.createOscillator(), g = ctx.createGain(), g2 = ctx.createGain();
+      o.type = 'sine'; o2.type = 'sine';
+      o.frequency.setValueAtTime(f, at); o2.frequency.setValueAtTime(f * 2.76, at); // petite harmonique « cloche »
+      const amp = 0.16 * (1 - i * 0.05);
+      g.gain.setValueAtTime(0.0001, at);
+      g.gain.exponentialRampToValueAtTime(amp, at + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.0001, at + len);
+      g2.gain.value = 0.25;
+      o.connect(g); o2.connect(g2); g2.connect(g); g.connect(bus);
+      o.start(at); o2.start(at); o.stop(at + len + 0.05); o2.stop(at + len + 0.05);
+    }
+  }
+  function loop() {
+    if (!playing) return;
+    if (ctx.state === 'running' && lvl.v > 0) shimmer(ctx.currentTime + 0.05);
+    timer = setTimeout(loop, 1900 - 700 * lvl.r + Math.random() * 400);
+  }
+  return {
+    set(v, r) {
+      lvl = { v, r };
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      master.gain.setTargetAtTime(playing ? v : 0, now, 0.35);
+      fb.gain.setTargetAtTime(0.25 + 0.4 * r, now, 0.35);
+      wet.gain.setTargetAtTime(0.2 + 0.45 * r, now, 0.35);
+    },
+    start() {
+      if (!graph()) return;
+      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+      if (!playing) { playing = true; clearTimeout(timer); loop(); }
+      this.set(lvl.v, lvl.r);
+    },
+    stop() {
+      playing = false; clearTimeout(timer); timer = null;
+      if (ctx) master.gain.setTargetAtTime(0, ctx.currentTime, 0.12);
+    },
+    unlock() { if (graph() && ctx.state !== 'running') return ctx.resume().catch(() => {}); return Promise.resolve(); },
+    get state() { return { playing, v: lvl.v, r: lvl.r, ctx: ctx ? ctx.state : 'none', gain: ctx ? master.gain.value : 0 }; },
+    level() { // volume réellement entendu (pour les tests) : crête sur l'instant
+      if (!analyser) return 0;
+      const a = new Float32Array(analyser.fftSize); analyser.getFloatTimeDomainData(a);
+      let m = 0; for (const x of a) m = Math.max(m, Math.abs(x)); return m;
+    },
+  };
+})();
+/* le son joue seulement sur l'onglet Aujourd'hui, app visible, son activé et 30 XP ou plus */
+function xpSoundSync() {
+  const el = document.getElementById('xp-glow');
+  const xp = el ? +el.dataset.xp : 0;
+  const L = xpGlowLevel(xp);
+  XpSound.set(L.v, L.r);
+  if (el && currentTab === 'today' && document.visibilityState === 'visible' && prefs.xpSound && xp >= 30) XpSound.start();
+  else XpSound.stop();
+}
+function toggleXpSound() {
+  prefs.xpSound = !prefs.xpSound; savePrefs();
+  const b = document.querySelector('[data-xp-sound]');
+  if (b) { b.textContent = prefs.xpSound ? '🔊' : '🔇'; b.classList.toggle('on', prefs.xpSound); b.setAttribute('aria-label', prefs.xpSound ? 'Couper le son de l’XP' : 'Activer le son de l’XP'); }
+  if (prefs.xpSound) XpSound.unlock().then(xpSoundSync); else xpSoundSync();
+  haptic();
+}
+// iPhone : le son ne démarre qu'après un toucher. Si le son était activé, le premier toucher le relance.
+document.addEventListener('pointerdown', () => { if (prefs.xpSound && currentTab === 'today') XpSound.unlock().then(xpSoundSync); }, { passive: true });
+document.addEventListener('visibilitychange', () => xpSoundSync());
+
 /* Vibration : navigator.vibrate (Android) ; sur iPhone (iOS 18+), un interrupteur caché déclenche le retour haptique */
 let hapticLabel = null;
 function haptic(times = 1) {
@@ -770,6 +933,7 @@ function render() {
   scanSweep();
   applyTier();
   setProgTheme();
+  xpGlowMount();
 }
 
 /* Affiche l'hologramme 3D dans l'Accueil (le module 3D se charge à part) */
@@ -4296,7 +4460,7 @@ function renderToday() {
           <div class="date-glow big">${esc(fmtDayLong(day))}</div>
           <div class="small muted" style="margin-top:4px">${nGood} accomplie${nGood > 1 ? 's' : ''} · <span class="${nBad ? 'trend-down' : ''}">${nBad} mal fait${nBad > 1 ? 's' : ''}${wasted ? ` (${fmtMinutes(wasted)} perdues)` : ''}</span></div>
         </div>
-        <div class="day-xp ${xpDay < 0 ? 'neg' : ''}">${xpDay >= 0 ? '+' : '−'}${fmtNum(Math.abs(xpDay))} XP</div>
+        ${xpGlowHtml(xpDay)}
       </div>
     </section>
 
@@ -5978,6 +6142,7 @@ document.addEventListener('click', e => {
   if (md && !md.disabled) { ui.mealDay = addDays(ui.mealDay || todayKey(), +md.dataset.mealDay); if (ui.mealDay >= todayKey()) ui.mealDay = null; return render(); }
   const af = t.closest('#view [data-add-food]');
   if (af) { loadCiqual().catch(() => {}); return openFoodSheet(af.dataset.addFood); }
+  if (t.closest('[data-xp-sound]')) { toggleXpSound(); return; }
   const ul = t.closest('[data-undo-log]');
   if (ul) { undoLog(ul.dataset.undoLog); return; }
   const scb = t.closest('#view [data-screen]');
