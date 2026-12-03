@@ -6,7 +6,7 @@
 
 /* ⚠️ À chaque mise à jour : augmenter ce numéro ICI, dans sw.js
    et dans index.html (?v=...). Le script tests/check-version.js vérifie. */
-const APP_VERSION = '3.13.0';
+const APP_VERSION = '3.14.0';
 
 const STORAGE_KEY = 'monSysteme.save';
 const SCHEMA = 1;
@@ -71,8 +71,6 @@ const GYM_GROUPS = [
   { key: 'bras', label: 'Bras', icon: '💪', syn: ['bras', 'biceps', 'bicep', 'triceps', 'tricep', 'arms'] },
 ];
 const GYM_DIFF = { 1: { label: 'Facile', xp: 10, cls: 'd1' }, 2: { label: 'Moyen', xp: 20, cls: 'd2' }, 3: { label: 'Difficile', xp: 35, cls: 'd3' } };
-const GYM_BONUS_XP = 30;      // séance complète : 4 machines du même muscle dans la journée
-const GYM_BONUS_N = 4;
 const GYM_MACHINES = [
   ['tirage-vertical', 'Tirage vertical', 'dos', 'Grand dorsal', 1, '3 × 12', 'pulldown', 'lat pulldown poulie haute barre'],
   ['tirage-horizontal', 'Tirage horizontal assis', 'dos', 'Milieu du dos (rhomboïdes)', 1, '3 × 12', 'row', 'rowing poulie basse assis'],
@@ -208,6 +206,7 @@ function sanitizeState(raw) {
   s.settingsAt = Number.isFinite(raw.settingsAt) ? raw.settingsAt : 0;
   s.replacedAt = Number.isFinite(raw.replacedAt) ? raw.replacedAt : 0;
   s.migDay4 = raw.migDay4 === true;
+  s.migGym = raw.migGym === true;
   s.tombstones = {};
   if (raw.tombstones && typeof raw.tombstones === 'object') {
     const yearAgo = Date.now() - 400 * 86400000;
@@ -420,11 +419,10 @@ const bodyXp = () => Math.round((state.body.startWeight - currentWeight()) * BOD
 /* XP des activités : le positif est plafonné par jour (règle n° 1), le négatif compte toujours */
 let _logsXp = { k: '', v: 0, byDay: null };
 function logsXp() {
-  const k = state.logs.length + '|' + state.logs.reduce((s, l) => s + l.xp, 0) + '|' + state.gym.map(x => x.date + x.m).join(',');
+  const k = state.logs.length + '|' + state.logs.reduce((s, l) => s + l.xp, 0);
   if (_logsXp.k === k) return _logsXp.v;
   const pos = new Map(); let neg = 0;
   for (const l of state.logs) { if (l.xp >= 0) pos.set(l.date, (pos.get(l.date) || 0) + l.xp); else neg += l.xp; }
-  for (const [d, x] of gymXpByDay()) pos.set(d, (pos.get(d) || 0) + x); // salle : même plafond par jour
   let v = neg;
   for (const x of pos.values()) v += Math.min(REGLAGES_RANGS.xpMaxParJour, x);
   _logsXp = { k, v, byDay: pos };
@@ -583,6 +581,7 @@ function openSheet({ tag = '[SYSTÈME]', title = '', body = '', buttons = [], ce
     ov.innerHTML = `
       <div class="sheet ${cls}" role="dialog" aria-modal="true">
         ${center ? '' : '<div class="sheet-grab"></div>'}
+        ${body.includes('fs-close') ? '' : '<button type="button" class="fs-close sheet-x" data-sheet-x="1" aria-label="Fermer">✕</button>'}
         <div class="sheet-tag">${esc(tag)}</div>
         ${title ? `<div class="sheet-title">${esc(title)}</div>` : ''}
         <div class="sheet-body">${body}</div>
@@ -596,7 +595,7 @@ function openSheet({ tag = '[SYSTÈME]', title = '', body = '', buttons = [], ce
       resolve(value);
     };
     ov.addEventListener('click', e => {
-      if (e.target === ov) close(null);
+      if (e.target === ov || e.target.closest('[data-sheet-x]')) { close(null); return; }
       const b = e.target.closest('[data-btn]');
       if (b) close(buttons[+b.dataset.btn].value);
     });
@@ -743,9 +742,9 @@ const cf = (key, fallback) => (anim.prev && anim.prev[key] != null ? anim.prev[k
 /* =========================================================
    Navigation
    ========================================================= */
-const TITLES = { home: 'Statut du joueur', today: 'Quêtes du jour', gym: 'Salle (Basic-Fit)', meals: 'Repas & nutrition', stats: 'Statistiques', history: 'Journal des quêtes', settings: 'Réglages' };
+const TITLES = { home: 'Statut du joueur', today: 'Quêtes du jour', meals: 'Repas & nutrition', stats: 'Statistiques', history: 'Journal des quêtes', settings: 'Réglages' };
 let currentTab = 'home';
-const ui = { calMonth: null, selectedDay: null, holoMode: 'now', holoRank: null, day0: false, statsTab: 'stats', chartKey: 'power', chartTf: 'J', photoPose: 'face', mealDay: null, todayDay: null, gymQ: '' };
+const ui = { calMonth: null, selectedDay: null, holoMode: 'now', holoRank: null, day0: false, statsTab: 'stats', chartKey: 'power', chartTf: 'J', photoPose: 'face', mealDay: null, todayDay: null };
 /* Jour affiché dans « Aujourd'hui » : aujourd'hui, ou un jour passé à compléter (30 jours max) */
 const BACKFILL_DAYS = 30;
 const todayView = () => (ui.todayDay && ui.todayDay < todayKey() && ui.todayDay >= addDays(todayKey(), -BACKFILL_DAYS) ? ui.todayDay : todayKey());
@@ -761,7 +760,7 @@ function go(tab) {
 
 function render() {
   const view = $('#view');
-  const fn = { home: renderHome, today: renderToday, gym: renderGym, meals: renderMeals, stats: renderStatsTab, history: renderHistory, settings: renderSettings }[currentTab];
+  const fn = { home: renderHome, today: renderToday, meals: renderMeals, stats: renderStatsTab, history: renderHistory, settings: renderSettings }[currentTab];
   view.innerHTML = fn();
   // entrée "hologramme" : les blocs apparaissent en cascade
   [...view.children].forEach((el, i) => { el.style.setProperty('--i', Math.min(i, 10)); el.classList.add('enter'); });
@@ -830,7 +829,7 @@ function renderHome() {
       </div>
       <div class="bar xp energy"><i class="xp-flow" aria-hidden="true"></i><span style="width:${pct}%" ${anim.prev ? `data-w-from="${anim.prev.level < lv.level ? 0 : anim.prev.level > lv.level ? 100 : anim.prev.pct}"` : ''}></span></div>
       <div class="bar-caption"><span>XP <b data-count-to="${lv.into}" data-count-from="${anim.prev && anim.prev.level === lv.level ? anim.prev.into : lv.into}">${fmtNum(lv.into)}</b> / ${fmtNum(lv.need)}</span><span>Total <b data-count-to="${xp}" data-count-from="${cf('total', xp)}">${fmtNum(xp)}</b></span></div>
-      <div class="xp-split">Quêtes ${fmtNum(state.logs.reduce((t, l) => t + l.xp, 0))} · Salle ${fmtNum([...gymXpByDay().values()].reduce((t, x) => t + x, 0))} · Nutrition ${nutritionXpTotal(today) >= 0 ? '' : '−'}${fmtNum(Math.abs(nutritionXpTotal(today)))} · Corps ${bodyXp() >= 0 ? '+' : ''}${fmtNum(bodyXp())} · Quête quotidienne ${questXp() >= 0 ? '+' : ''}${fmtNum(questXp())} XP</div>
+      <div class="xp-split">Quêtes ${fmtNum(state.logs.reduce((t, l) => t + l.xp, 0))} · Nutrition ${nutritionXpTotal(today) >= 0 ? '' : '−'}${fmtNum(Math.abs(nutritionXpTotal(today)))} · Corps ${bodyXp() >= 0 ? '+' : ''}${fmtNum(bodyXp())} · Quête quotidienne ${questXp() >= 0 ? '+' : ''}${fmtNum(questXp())} XP</div>
     </section>
 
     ${renderNutritionCard(today)}
@@ -1008,7 +1007,6 @@ function dailySeries(key, st, today) {
     const perDay = new Map();
     for (const l of state.logs) perDay.set(l.date, (perDay.get(l.date) || 0) + l.xp);
     for (const [d, x] of nutritionXpByDay(today)) perDay.set(d, (perDay.get(d) || 0) + x);
-    for (const [d, x] of gymXpByDay()) perDay.set(d, (perDay.get(d) || 0) + x);
     let cum = 0;
     for (const d of st.history.keys()) { cum += perDay.get(d) || 0; out.push({ d, v: cum }); }
     return out;
@@ -2461,29 +2459,21 @@ function renderNutritionCard(today) {
 }
 
 /* =========================================================
-   Salle (Basic-Fit) : recherche, machines, validation, bonus
+   Machines de la salle (Basic-Fit) = exercices de la séance de Sport
+   (« Autre exercice » : j'écris, les machines et exercices sortent, je les ajoute à ma séance)
    ========================================================= */
-/* XP de la salle par jour : machine Facile 10 / Moyen 20 / Difficile 35, +30 par muscle avec 4 machines validées */
-let _gymCache = { k: '', map: null }, _gymQuiet = false;
-function gymXpByDay() {
-  const k = state.gym.map(x => x.date + x.m).join(',');
-  if (_gymCache.k === k && _gymCache.map) return _gymCache.map;
-  const map = new Map();
-  for (const d of new Set(state.gym.map(x => x.date))) map.set(d, gymDay(d).xp);
-  _gymCache = { k, map };
-  return map;
-}
-function gymDay(date) {
-  const done = state.gym.filter(x => x.date === date && GYM_BY_ID[x.m]);
-  const ids = new Set(done.map(x => x.m));
-  const groups = {};
-  for (const g of GYM_GROUPS) {
-    const ms = done.map(x => GYM_BY_ID[x.m]).filter(m => m.group === g.key);
-    groups[g.key] = { n: ms.length, bonus: ms.length >= GYM_BONUS_N, hard: ms.some(m => m.diff === 3) };
-  }
-  const xp = done.reduce((t, x) => t + GYM_DIFF[GYM_BY_ID[x.m].diff].xp, 0) + Object.values(groups).filter(g => g.bonus).length * GYM_BONUS_XP;
-  return { ids, groups, xp, n: done.length };
-}
+const GYM_STD = { dos: 0.8, pecs: 0.8, bras: 0.35, abdos: 0.5 };
+const GYM_TIERS = { dos: [80, 120], pecs: [80, 120], bras: [40, 60], abdos: [60, 90] };
+// machines au poids du corps (assistées, banc, chaise) : au nombre de répétitions
+const GYM_BODY = new Set(['traction-assistee', 'dips-assistes', 'dips-triceps', 'chaise-romaine', 'banc-decline', 'extension-lombaire']);
+const machineExercise = m => {
+  const g = GYM_GROUPS.find(x => x.key === m.group), body = GYM_BODY.has(m.id);
+  const sr = (m.sets.match(/(\d+)\s*×\s*(\d+)/) || [0, 3, 12]).slice(1).map(Number);
+  return { id: 'm-' + m.id, nom: m.name, icone: g.icon, type: body ? 'nombre' : 'charge', coef: [1, 1, 1.25, 1.5][m.diff] * (body ? 1.5 : 1),
+    standard: GYM_STD[m.group], fort: body ? 60 : GYM_TIERS[m.group][0], legendaire: body ? 150 : GYM_TIERS[m.group][1],
+    machine: m, sets0: sr[0], reps0: sr[1] };
+};
+const MACHINE_EXERCISES = GYM_MACHINES.map(machineExercise);
 /* Recherche : fautes légères, majuscules, accents, synonymes (pectoraux = pecs, biceps = bras…) */
 const GYM_STOP = new Set('de du des la le les l d a au aux et en sur pour avec machine machines exercice exercices muscle muscles travailler travail je veux faire bosser'.split(' '));
 const gymWords = m => [...new Set(normTxt(m.name + ' ' + m.muscle + ' ' + m.kw).split(' ').filter(w => w.length > 1))];
@@ -2496,7 +2486,6 @@ function gymSearch(q) {
   const toks = normTxt(q || '').split(' ').filter(w => w && !GYM_STOP.has(w));
   if (!toks.length) return [];
   const res = GYM_MACHINES.filter(m => {
-    const g = GYM_GROUPS.find(x => x.key === m.group);
     const words = gymWords(m);
     // un mot de muscle (dos, pectoraux, biceps…) → seulement les machines de ce muscle ; sinon on cherche dans les noms
     return toks.every(w => { const grp = GYM_GROUPS.find(x => gymTokMatch(w, x.syn)); return grp ? grp.key === m.group : gymTokMatch(w, words); });
@@ -2504,140 +2493,46 @@ function gymSearch(q) {
   const gi = k => GYM_GROUPS.findIndex(g => g.key === k);
   return res.sort((a, b) => a.diff - b.diff || gi(a.group) - gi(b.group) || a.name.localeCompare(b.name, 'fr'));
 }
-/* Petits dessins : un bonhomme sur la machine (trait clair = corps, trait néon = machine) */
-const GYM_ART = {
-  pulldown: 'M62 4V60|M22 10H56|A40 10L62 6|R30 43 18 4|C39 21 4|B39 25V43H52V57|B39 30L30 18L26 10|B39 30L48 18L52 10',
-  row: 'R14 45 22 4|M66 38V58|A56 35L76 50|C30 22 4|B30 26L32 44L48 39L62 44|B31 31L44 34L56 35',
-  pullover: 'M72 4V60|A72 8L50 32|C34 13 4|B34 17L36 38L32 58|B36 38L42 58|B35 22L50 32',
-  backext: 'M30 58L40 46|M40 46L48 52|B20 56L40 46L60 36|C65 32 4|B50 41L54 46',
-  pullup: 'M18 6H66|M22 6V60|M62 6V60|R34 50 16 4|B30 6L36 19|B54 6L48 19|C42 17 4|B42 21V38L40 50|B42 38L46 50',
-  chestpress: 'M24 18V48H40|M58 20V40|C30 13 4|B30 17V44H44V58|B30 27H44L58 28',
-  pecdeck: 'M26 8V32|M58 8V32|M30 47H54|C42 13 4|B42 17V44|B42 24H27V12|B42 24H57V12|B37 44L35 58|B47 44L49 58',
-  cablefly: 'M8 4V60|M76 4V60|A8 8L40 40|A76 8L44 40|C42 13 4|B42 17V40L36 58|B42 40L48 58|B42 24L34 33L40 40|B42 24L50 33L44 40',
-  bench: 'M14 46H66|M18 46V58|M62 46V58|M16 4V60|M64 4V60|A18 26H50|C18 39 4|B22 42H48L56 52L58 58|B30 42V27|B40 42V27',
-  dips: 'M16 30H32|M52 30H68|M22 30V60|M62 30V60|M34 56H50|C42 13 4|B42 17V40L38 50L44 56|B42 22L30 24L26 30|B42 22L54 24L58 30',
-  crunchmachine: 'M27 22L30 48H46|M46 48V58|C41 21 4|B32 46Q33 32 40 26|B38 30L48 24|B46 48H56V58',
-  rotation: 'M30 48H50|M40 48V58|R50 18 8 14|C40 13 4|B40 17V44|B40 26L52 24|B40 30L52 30|B44 44L46 58',
-  cablecrunch: 'M70 4V60|A70 6L56 30|B26 58L40 56V40|B40 40Q48 30 56 34|C59 38 4|B52 34L56 30',
-  captain: 'M50 6V40|M36 22H52|M44 40V60|C46 12 4|B46 16V36|B46 21L38 22|B46 36L32 34L30 44',
-  decline: 'M12 52L66 28|M20 50V60|M58 32V60|C32 20 4|B66 28L50 34|B50 34Q40 31 35 24|B42 30L36 28',
-  preacher: 'M30 42L46 30|M36 42V58|C26 15 4|B26 19V44H38V58|B28 25L42 33L44 19',
-  tricepsmachine: 'M24 16V46H40|M62 26L46 44|C32 13 4|B32 17V44H44V58|B32 24L36 34L46 44',
-  ropepush: 'M66 4V60|A64 8L46 39|C36 11 4|B36 15L38 38L34 58|B38 38L44 58|B37 21L41 31L46 39',
-  cablecurl: 'M68 4V60|A68 56L48 28|C34 11 4|B34 15L36 38L32 58|B36 38L42 58|B35 21L38 31L48 28',
-};
-function gymArt(kind) {
-  const parts = (GYM_ART[kind] || '').split('|').map(x => {
-    const t = x[0], d = x.slice(1);
-    if (t === 'C') { const [cx, cy, r] = d.split(' '); return `<circle cx="${cx}" cy="${cy}" r="${r}" class="ga-h"/>`; }
-    if (t === 'R') { const [x0, y0, w, h] = d.split(' '); return `<rect x="${x0}" y="${y0}" width="${w}" height="${h}" rx="1.5" class="ga-m"/>`; }
-    return `<path d="M${d.replace(/^M/, '')}" class="${t === 'B' ? 'ga-b' : t === 'A' ? 'ga-c' : 'ga-m'}"/>`;
-  }).join('');
-  return `<svg class="g-svg" viewBox="0 0 84 64" aria-hidden="true"><path d="M4 61H80" class="ga-f"/>${parts}</svg>`;
-}
-const gymDate = () => ui.gymDate || todayKey();
-function gymCardHtml(m, day, j = 0) {
-  const done = day.ids.has(m.id), D = GYM_DIFF[m.diff], g = GYM_GROUPS.find(x => x.key === m.group);
-  return `
-    <div class="gcard ${D.cls} ${done ? 'done' : ''} ${_gymQuiet ? '' : 'casc'}" style="--j:${Math.min(j, 12)}" data-gm="${m.id}">
-      <div class="g-art">${gymArt(m.art)}</div>
-      <div class="g-main">
-        <b class="g-name">${esc(m.name)}</b>
-        <span class="g-mus">${g.icon} ${esc(m.muscle)}</span>
-        <div class="g-meta"><span class="g-badge ${D.cls}">${D.label}</span><span class="g-sets">🎯 ${esc(m.sets)}</span><span class="g-xp">+${D.xp} XP</span></div>
-      </div>
-      ${done ? `<div class="g-ok"><span>✓ Validé</span><button type="button" class="g-undo" data-gym-undo="${m.id}">annuler</button></div>` : `<button type="button" class="g-btn" data-gym-ok="${m.id}">Valider</button>`}
-    </div>`;
-}
-function gymResultsHtml(q) {
-  const day = gymDay(gymDate());
-  const res = gymSearch(q), qq = String(q || '').trim();
-  const create = qq ? `<button type="button" class="btn small block g-create" data-exnew="${esc(qq.slice(0, 40))}">＋ Créer mon exercice « ${esc(qq.slice(0, 40))} »</button>` : '';
-  if (!normTxt(qq)) return `<p class="small muted g-hint">Écris un muscle (dos, pecs, abdos, bras) ou une machine (tirage, poulie, dips…).</p>
+/* résultats dans la fenêtre Sport : exercices connus + machines, à ajouter à la séance */
+function exFindHtml(q, exs) {
+  const qq = String(q || '').trim();
+  if (!normTxt(qq)) return `<p class="small muted g-hint">Écris un muscle (dos, pecs, abdos, bras) ou une machine / un exercice (tirage, poulie, dips, pompes…).</p>
     <div class="g-quick">${GYM_GROUPS.map(g => `<button type="button" class="fchip" data-gym-chip="${g.label}">${g.icon} ${g.label}</button>`).join('')}</div>`;
-  if (!res.length) return `<p class="small muted g-hint">Aucune machine pour « ${esc(qq)} ».</p>${create}`;
-  let last = 0;
-  return res.map((m, j) => { const sep = m.diff !== last ? `<div class="g-sep ${GYM_DIFF[m.diff].cls}">${GYM_DIFF[m.diff].label}</div>` : ''; last = m.diff; return sep + gymCardHtml(m, day, j); }).join('') + create;
+  const toks = normTxt(qq).split(' ').filter(w => w && !GYM_STOP.has(w));
+  const known = exs.filter(ex => !ex.machine && toks.length && toks.every(w => gymTokMatch(w, normTxt(ex.nom).split(' '))));
+  const machines = gymSearch(qq).map(m => MACHINE_EXERCISES.find(x => x.machine === m));
+  const row = ex => { const D = ex.machine ? GYM_DIFF[ex.machine.diff] : null; return `
+    <button type="button" class="ex-find-row" data-exadd="${esc(ex.id)}">
+      <span class="efr-ico">${esc(ex.icone)}</span>
+      <span class="efr-txt"><b>${esc(ex.nom)}</b><small>${ex.machine ? `${esc(ex.machine.muscle)} · objectif ${esc(ex.machine.sets)}` : ex.type === 'charge' ? 'en kilos' : ex.type === 'duree' ? 'en minutes' : 'au nombre'}</small></span>
+      ${D ? `<span class="g-badge ${D.cls}">${D.label}</span>` : ''}<span class="efr-add">＋</span>
+    </button>`; };
+  const list = known.concat(machines);
+  return (list.length ? list.map(row).join('') : `<p class="small muted g-hint">Rien pour « ${esc(qq)} ».</p>`)
+    + `<button type="button" class="btn small block g-create" data-exnew="${esc(qq.slice(0, 40))}">＋ Créer mon exercice « ${esc(qq.slice(0, 40))} »</button>`;
 }
-function gymHeadHtml() {
-  const today = todayKey(), day = gymDay(today);
-  const capped = dayPosXp(today) > REGLAGES_RANGS.xpMaxParJour;
-  return `
-      <div class="panel-head"><div class="panel-title">🏋️ Séance du jour</div><div class="g-dayxp">${day.xp ? '+' + fmtNum(day.xp) + ' XP' : '0 XP'}</div></div>
-      <div class="g-groups">${GYM_GROUPS.map(g => { const x = day.groups[g.key]; return `
-        <button type="button" class="g-grp ${x.bonus ? 'bonus' : ''} ${ui.gymQ && normTxt(ui.gymQ) === normTxt(g.label) ? 'on' : ''}" data-gym-chip="${g.label}">
-          <span>${g.icon} ${g.label}</span><b>${Math.min(x.n, GYM_BONUS_N)}/${GYM_BONUS_N}</b><i style="width:${Math.min(100, (x.n / GYM_BONUS_N) * 100)}%"></i>
-        </button>`; }).join('')}</div>
-      <p class="small faint" style="margin:8px 0 0">4 machines du même muscle dans la journée = séance complète <b>+${GYM_BONUS_XP} XP</b>. Une validation par machine et par jour.${capped ? ` <span class="decay-warn">Plafond du jour atteint (${REGLAGES_RANGS.xpMaxParJour} XP) : le reste ne compte plus pour le niveau.</span>` : ''}</p>`;
+
+/* ---------- Retour en arrière : « ↶ Annuler » juste après avoir noté quelque chose ---------- */
+let _undoTimer = null;
+function offerUndo(logId) {
+  const l = state.logs.find(x => x.id === logId);
+  if (!l) return;
+  let bar = $('#undo-bar');
+  if (!bar) { bar = document.createElement('div'); bar.id = 'undo-bar'; document.body.appendChild(bar); }
+  bar.innerHTML = `<span>${esc(l.icon || '')} ${esc(l.name)}</span><button type="button" data-undo-log="${esc(l.id)}">↶ Annuler</button>`;
+  bar.className = 'on';
+  clearTimeout(_undoTimer);
+  _undoTimer = setTimeout(() => { bar.className = ''; }, 9000);
 }
-/* Onglet Aujourd'hui : les machines validées ce jour-là */
-function gymTodayPanel(date) {
-  const done = state.gym.filter(x => x.date === date && GYM_BY_ID[x.m]).sort((a, b) => a.ts - b.ts);
-  if (!done.length) return '';
-  const day = gymDay(date);
-  return `
-    <section class="panel gym-done">
-      <div class="panel-head"><div class="panel-title">🏋️ Salle · accompli</div><div class="g-dayxp">+${fmtNum(day.xp)} XP</div></div>
-      ${done.map(x => { const m = GYM_BY_ID[x.m], D = GYM_DIFF[m.diff]; return `<div class="entry"><div class="g-art sm">${gymArt(m.art)}</div><div class="entry-body"><div class="entry-title">${esc(m.name)}</div><div class="entry-meta"><span class="g-badge ${D.cls}">${D.label}</span> ${esc(m.sets)} · ${GYM_GROUPS.find(g => g.key === m.group).label}</div></div><div class="entry-xp">+${D.xp}</div></div>`; }).join('')}
-      <div class="g-groups" style="margin-top:10px">${GYM_GROUPS.filter(g => day.groups[g.key].n).map(g => { const x = day.groups[g.key]; return `<div class="g-grp ${x.bonus ? 'bonus' : ''}"><span>${g.icon} ${g.label}</span><b>${Math.min(x.n, GYM_BONUS_N)}/${GYM_BONUS_N}${x.bonus ? ' +' + GYM_BONUS_XP : ''}</b><i style="width:${Math.min(100, (x.n / GYM_BONUS_N) * 100)}%"></i></div>`; }).join('')}</div>
-    </section>`;
-}
-function renderGym() {
-  return `
-    <section class="panel gym-top">
-      <div class="g-title"><span class="g-tag">[SYSTÈME] DONJON · BASIC-FIT</span><b>Choisis ta cible</b></div>
-      <label class="g-search"><span aria-hidden="true">⌕</span><input id="gym-q" type="search" inputmode="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="dos, pecs, abdos, bras, tirage, poulie…" value="${esc(ui.gymQ || '')}"></label>
-    </section>
-    <section class="panel" id="gym-head">${gymHeadHtml()}</section>
-    <div id="gym-results" class="g-list">${gymResultsHtml(ui.gymQ || '')}</div>`;
-}
-function refreshGym() {
-  const r = $('#gym-results'), h = $('#gym-head');
-  if (r) r.innerHTML = gymResultsHtml(ui.gymQ || '');
-  if (h) h.innerHTML = gymHeadHtml();
-}
-function validateGym(id) {
-  const m = GYM_BY_ID[id], today = gymDate();
-  if (!m) return;
-  if (state.gym.some(x => x.date === today && x.m === id)) { toast('Déjà validée', 'Une seule validation par machine et par jour.', 'warn'); return; }
-  const lvBefore = levelInfo(totalXp()), before = gymDay(today), capBefore = dayPosXp(today);
-  state.gym.push({ id: uid(), date: today, m: id, ts: Date.now(), u: Date.now() });
-  save();
-  const after = gymDay(today), lvAfter = levelInfo(totalXp());
-  _gymQuiet = true; refreshGym(); _gymQuiet = false;
-  if (currentTab === 'today') render(); // l'onglet Aujourd'hui (derrière la fenêtre) montre ce qui est accompli
-  // petite animation : la carte s'illumine et « +XP » s'envole
-  const nc = $(`[data-gm="${id}"]`);
-  if (nc) {
-    nc.classList.add('g-pop');
-    const f = document.createElement('div'); f.className = 'g-float'; f.textContent = `+${GYM_DIFF[m.diff].xp} XP`; nc.appendChild(f);
-    setTimeout(() => f.remove(), 1300);
-  }
-  sfx('success'); haptic();
-  const g = after.groups[m.group], gl = GYM_GROUPS.find(x => x.key === m.group);
-  const capNote = capBefore >= REGLAGES_RANGS.xpMaxParJour ? ' · plafond du jour atteint, ne compte plus pour le niveau' : '';
-  if (g.bonus && !before.groups[m.group].bonus) {
-    if (g.hard) {
-      // grosse animation : séance complète AVEC la machine difficile
-      setTimeout(() => celebrate({ kind: 'win', icon: '🏋️', title: 'SÉANCE COMPLÈTE', big: `+${GYM_BONUS_XP} XP`, sub: `${gl.label} · 4 machines dont une Difficile`, lines: ['Le Système reconnaît ton effort. Ton corps s’adapte.'] }), 500);
-    } else {
-      toast('Séance complète !', `${gl.icon} ${gl.label} · 4 machines · bonus +${GYM_BONUS_XP} XP${capNote}`);
-      const hd = $('#gym-head'); if (hd) { hd.classList.remove('g-flash'); void hd.offsetWidth; hd.classList.add('g-flash'); }
-    }
-  } else toast(`${m.name} validée`, `+${GYM_DIFF[m.diff].xp} XP · ${gl.label} ${Math.min(g.n, GYM_BONUS_N)}/${GYM_BONUS_N}${g.n < GYM_BONUS_N ? ` (encore ${GYM_BONUS_N - g.n} pour le bonus)` : ''}${capNote}`);
-  if (lvAfter.level > lvBefore.level) {
-    const rb = rankFor(lvBefore.level), ra = rankFor(lvAfter.level);
-    setTimeout(() => showLevelUp(lvAfter.level, ra.letter !== rb.letter ? ra : null), g.bonus && g.hard ? 2600 : 1100);
-  }
-}
-function undoGym(id) {
-  const today = gymDate(), m = GYM_BY_ID[id];
-  const rec = state.gym.find(x => x.date === today && x.m === id);
-  if (!rec || !m) return;
-  tomb(rec.id);
-  state.gym = state.gym.filter(x => x !== rec);
-  save(); _gymQuiet = true; refreshGym(); _gymQuiet = false; if (currentTab === 'today') render();
-  toast('Validation annulée', `${m.name} · −${GYM_DIFF[m.diff].xp} XP`);
+function undoLog(id) {
+  const l = state.logs.find(x => x.id === id);
+  const bar = $('#undo-bar'); if (bar) bar.className = '';
+  if (!l) return;
+  tomb(id);
+  state.logs = state.logs.filter(x => x.id !== id);
+  save(); render();
+  toast('Annulé', `${l.name} est retiré${l.xp ? ` (${l.xp > 0 ? '−' : '+'}${Math.abs(l.xp)} XP)` : ''}.`);
+  haptic();
 }
 
 /* ---------- Bilan de la journée par screen ---------- */
@@ -4361,7 +4256,7 @@ function renderToday() {
   const past = day < today;
   const minDay = addDays(today, -BACKFILL_DAYS);
   const logs = state.logs.filter(l => l.date === day).sort((a, b) => b.ts - a.ts);
-  const xpDay = logs.reduce((s, l) => s + l.xp, 0) + (gymXpByDay().get(day) || 0);
+  const xpDay = logs.reduce((s, l) => s + l.xp, 0);
   const nGood = logs.filter(l => !l.bad).length, nBad = logs.length - nGood;
   const wasted = logs.filter(l => l.bad).reduce((t, l) => t + (l.minutes || 30), 0);
   const badGrid = state.badActivities.map(a => `
@@ -4395,7 +4290,6 @@ function renderToday() {
       ${past ? `<button type="button" class="btn small block dn-back" data-today-day="0">⚔ Revenir à aujourd'hui</button>` : missed.length ? `<div class="dn-missed">${missed.slice(0, 7).map(d => `<button type="button" class="fchip" data-today-goto="${d}">${esc(fmtDayShort(d))}</button>`).join('')}</div>` : ''}
     </section>
     ${renderQuestWindow(today, day)}
-    ${gymTodayPanel(day)}
     <section class="panel">
       <div class="day-summary">
         <div>
@@ -4526,6 +4420,7 @@ function addLog(activity, minutes, note, date, bad = false, extra = {}) {
   snapshotForAnim();
   state.logs.push(log);
   save();
+  offerUndo(log.id);
   const after = levelInfo(totalXp());
   const statsAfter = computeStats(state.logs, today).values;
   const gains = STAT_KEYS
@@ -4577,6 +4472,7 @@ function addBadLog(activity, minutes, note, date, extra = {}) {
   snapshotForAnim();
   state.logs.push(log);
   save();
+  offerUndo(log.id);
   const statsAfter = computeStats(state.logs, today).values;
   const losses = STAT_KEYS.map(k => ({ k, d: statsAfter[k] - statsBefore[k] })).filter(g => g.d <= -0.01)
     .map(g => `${statByKey[g.k].name} ${g.d.toFixed(2).replace('.', ',')}`);
@@ -4650,8 +4546,7 @@ function monthReport(ym, today) {
   const end = lastDay < today ? lastDay : today;
   const logs = state.logs.filter(l => l.date >= first && l.date <= end);
   const nd = [...nutritionDays(today)].filter(d => d >= first && d <= end);
-  const xp = logs.reduce((s, l) => s + l.xp, 0) + [...nutritionXpByDay(today)].filter(([d]) => d >= first && d <= end).reduce((t, [, x]) => t + x, 0)
-    + [...gymXpByDay()].filter(([d]) => d >= first && d <= end).reduce((t, [, x]) => t + x, 0);
+  const xp = logs.reduce((s, l) => s + l.xp, 0) + [...nutritionXpByDay(today)].filter(([d]) => d >= first && d <= end).reduce((t, [, x]) => t + x, 0);
   const byAct = new Map();
   for (const l of logs) {
     const k = l.activityId || l.name;
@@ -5630,24 +5525,22 @@ function openExerciseSheet(activity) {
         </div>`;
       draw();
       sheet.addEventListener('click', e => {
-        if (sheetDayClick(sheet, e)) { if ($('#gym-results', sheet)) { ui.gymDate = sheetDay(sheet); refreshGym(); } return; }
+        if (sheetDayClick(sheet, e)) return;
         const t = e.target;
         const add = t.closest('[data-exadd]');
-        if (add) { const ex = exs.find(x => x.id === add.dataset.exadd); if (ex) { rows.push({ ex, sets: ex.type === 'duree' ? 0 : 3, reps: ex.type === 'charge' ? 8 : ex.type === 'duree' ? 0 : 10, kg: ex.type === 'charge' ? Math.round(bw * (ex.standard || 1) * 0.5 / 2.5) * 2.5 : 0, min: ex.type === 'duree' ? 30 : 0 }); sfx('tap'); haptic(); draw(); const last = sheet.querySelector('.exrow:last-child'); if (last) last.scrollIntoView({ behavior: 'smooth', block: 'center' }); } return; }
+        if (add) { const ex = exs.concat(MACHINE_EXERCISES).find(x => x.id === add.dataset.exadd); if (ex) { rows.push({ ex, sets: ex.type === 'duree' ? 0 : ex.sets0 || 3, reps: ex.reps0 || (ex.type === 'charge' ? 8 : ex.type === 'duree' ? 0 : 10), kg: ex.type === 'charge' ? Math.round(bw * (ex.standard || 1) * 0.5 / 2.5) * 2.5 : 0, min: ex.type === 'duree' ? 30 : 0 }); sfx('tap'); haptic(); draw(); const last = sheet.querySelector('.exrow:last-child'); if (last) last.scrollIntoView({ behavior: 'smooth', block: 'center' }); } return; }
         if (t.closest('[data-excustom]')) {
           custom = !custom;
-          ui.gymDate = sheetDay(sheet); ui.gymQ = '';
           $('#ex-custom', sheet).innerHTML = custom ? `
             <div class="ex-find">
-              <label class="g-search"><span aria-hidden="true">⌕</span><input id="gym-q" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Écris : dos, pecs, tirage, poulie…"></label>
-              <div id="gym-results" class="g-list">${gymResultsHtml('')}</div>
+              <label class="g-search"><span aria-hidden="true">⌕</span><input id="ex-q" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Écris : dos, pecs, tirage, poulie, pompes…"><button type="button" class="ex-find-x" data-exfind-close="1" aria-label="Fermer la recherche">✕</button></label>
+              <div id="ex-results" class="g-list">${exFindHtml('', exs)}</div>
             </div>` : '';
-          if (custom) { const q = $('#gym-q', sheet); if (q) { q.focus(); setTimeout(() => q.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80); } }
+          if (custom) { const q = $('#ex-q', sheet); if (q) { q.focus(); setTimeout(() => q.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80); } }
           return;
         }
-        const gok = t.closest('[data-gym-ok]'); if (gok) { ui.gymDate = sheetDay(sheet); validateGym(gok.dataset.gymOk); return; }
-        const gun = t.closest('[data-gym-undo]'); if (gun) { ui.gymDate = sheetDay(sheet); undoGym(gun.dataset.gymUndo); return; }
-        const gch = t.closest('[data-gym-chip]'); if (gch) { ui.gymQ = gch.dataset.gymChip; const q = $('#gym-q', sheet); if (q) q.value = ui.gymQ; refreshGym(); haptic(); return; }
+        if (t.closest('[data-exfind-close]')) { custom = false; $('#ex-custom', sheet).innerHTML = ''; return; }
+        const gch = t.closest('[data-gym-chip]'); if (gch) { const q = $('#ex-q', sheet); if (q) q.value = gch.dataset.gymChip; $('#ex-results', sheet).innerHTML = exFindHtml(gch.dataset.gymChip, exs); haptic(); return; }
         const exn = t.closest('[data-exnew]');
         if (exn) { $('#ex-custom', sheet).innerHTML = customForm(); const n = $('#exc-nom', sheet); if (n) { n.value = exn.dataset.exnew; n.focus(); } return; }
         const ct = t.closest('[data-exct]'); if (ct) { sheet.querySelectorAll('[data-exct]').forEach(b => b.classList.toggle('on', b === ct)); return; }
@@ -5678,6 +5571,7 @@ function openExerciseSheet(activity) {
           addExerciseLog(activity, ok, minutes, note, date, bw, recs);
         }
       });
+      sheet.addEventListener('input', e => { if (e.target.id === 'ex-q') $('#ex-results', sheet).innerHTML = exFindHtml(e.target.value, exs); });
       sheet.addEventListener('change', e => {
         const inp = e.target.closest('[data-exi]');
         if (!inp) return;
@@ -5714,6 +5608,7 @@ function addExerciseLog(activity, rows, minutes, note, date, bw, recs) {
   snapshotForAnim();
   state.logs.push(log);
   save();
+  offerUndo(log.id);
   const qAfter = dailyQuest(date);
   const pg1 = qAfter.goals.find(g => g.key === 'pushups');
   ui.justDone = date !== todayView() ? [] : qAfter.goals.filter(g => g.done && !(qBefore.goals.find(x => x.key === g.key) || {}).done).map(g => g.key);
@@ -6083,12 +5978,8 @@ document.addEventListener('click', e => {
   if (md && !md.disabled) { ui.mealDay = addDays(ui.mealDay || todayKey(), +md.dataset.mealDay); if (ui.mealDay >= todayKey()) ui.mealDay = null; return render(); }
   const af = t.closest('#view [data-add-food]');
   if (af) { loadCiqual().catch(() => {}); return openFoodSheet(af.dataset.addFood); }
-  const gok = t.closest('#view [data-gym-ok]');
-  if (gok) { validateGym(gok.dataset.gymOk); return; }
-  const gun = t.closest('#view [data-gym-undo]');
-  if (gun) { undoGym(gun.dataset.gymUndo); return; }
-  const gch = t.closest('#view [data-gym-chip]');
-  if (gch) { ui.gymQ = normTxt(ui.gymQ) === normTxt(gch.dataset.gymChip) ? '' : gch.dataset.gymChip; const inp = $('#gym-q'); if (inp) inp.value = ui.gymQ; refreshGym(); haptic(); return; }
+  const ul = t.closest('[data-undo-log]');
+  if (ul) { undoLog(ul.dataset.undoLog); return; }
   const scb = t.closest('#view [data-screen]');
   if (scb) { pickScreen(scb.dataset.screen); return; }
   const sce = t.closest('#view [data-screen-edit]');
@@ -6178,11 +6069,6 @@ document.addEventListener('click', e => {
     if (a === 'import') return $('#import-file').click();
     if (a === 'reset') return resetAll();
   }
-});
-
-/* Salle : la recherche se met à jour à chaque lettre (sans tout redessiner, le clavier reste ouvert) */
-document.addEventListener('input', e => {
-  if (e.target.id === 'gym-q') { ui.gymQ = e.target.value; _gymQuiet = true; refreshGym(); _gymQuiet = false; }
 });
 
 document.addEventListener('change', e => {
@@ -6278,7 +6164,7 @@ function checkNewDay() {
   if (todayKey() === lastRenderDay) return;
   lastRenderDay = todayKey();
   // nouvelle journée : on repart de zéro à l'écran (les jours d'avant restent dans l'historique)
-  ui.selectedDay = null; ui.calMonth = null; ui.todayDay = null; ui.mealDay = null; ui.gymDate = null; ui.gymQ = '';
+  ui.selectedDay = null; ui.calMonth = null; ui.todayDay = null; ui.mealDay = null;
   if (!document.querySelector('#modal-root .overlay')) render();
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkNewDay(); });
@@ -6542,8 +6428,27 @@ function migrateDayStart() {
   return moved;
 }
 
+/* Une seule fois : les validations de machines de l'ancienne « salle » (avec XP à part) sont supprimées */
+function removeOldGym() {
+  if (state.migGym) return 0;
+  const n = state.gym.length;
+  state.gym.forEach(x => tomb(x.id));
+  state.gym = [];
+  state.migGym = true;
+  save();
+  return n;
+}
+
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  const ovs = document.querySelectorAll('#modal-root .overlay');
+  const top = ovs[ovs.length - 1];
+  if (top) { const x = top.querySelector('[data-sheet-x], [data-close]'); if (x) x.click(); }
+});
+
 async function start() {
   const movedLate = migrateDayStart();
+  const gymRemoved = removeOldGym();
   buildParticles();
   $('#app-version').textContent = APP_VERSION;
   initSurpass();
@@ -6553,6 +6458,7 @@ async function start() {
   await loadPhotos();
   if (photos.length) render();
   setTimeout(maybeShowMonthReport, 900);
+  if (gymRemoved) setTimeout(() => toast('Salle retirée', `${gymRemoved} validation${gymRemoved > 1 ? 's' : ''} de machine${gymRemoved > 1 ? 's' : ''} supprimée${gymRemoved > 1 ? 's' : ''}. Les machines sont maintenant dans Sport → Autre exercice.`), movedLate ? 5200 : 1500);
   if (movedLate) setTimeout(() => toast('Journées corrigées', `${movedLate} chose${movedLate > 1 ? 's' : ''} notée${movedLate > 1 ? 's' : ''} après minuit ${movedLate > 1 ? 'reviennent' : 'revient'} à la bonne journée (la journée se termine maintenant à 4 h du matin).`), 1500);
   window.Sync.refreshDot();
   if (window.Sync.enabled) window.Sync.now();

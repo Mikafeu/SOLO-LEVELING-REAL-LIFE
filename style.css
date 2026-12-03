@@ -1773,3 +1773,26 @@ svg.chart { touch-action: pan-y; }
 .gym-done .entry-meta .g-badge { font-size: 10px; padding: 1px 6px; }
 .gym-done .g-groups { grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); }
 .penalty-banner .pen-miss { display: block; margin-top: 6px; font-size: 13px; color: #ffd27a; }
+
+/* ---------- Croix ✕ sur chaque fenêtre ---------- */
+.sheet { position: relative; }
+.sheet-x { position: absolute; top: 10px; right: 10px; z-index: 5; }
+.overlay.center .sheet-x { top: 8px; right: 8px; width: 34px; height: 34px; }
+/* ---------- Retour en arrière : « ↶ Annuler » ---------- */
+#undo-bar { position: fixed; left: 12px; right: 12px; bottom: calc(var(--tabbar-h) + var(--safe-bottom) + 18px); z-index: 45; display: flex; align-items: center; gap: 10px;
+  padding: 10px 10px 10px 14px; border-radius: 14px; background: rgba(6, 12, 28, .96); border: 1px solid rgba(56, 200, 255, .45); box-shadow: 0 6px 24px rgba(0, 0, 0, .5);
+  transform: translateY(140%); opacity: 0; pointer-events: none; transition: transform .25s ease, opacity .25s ease; }
+#undo-bar.on { transform: none; opacity: 1; pointer-events: auto; }
+#undo-bar span { flex: 1; min-width: 0; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#undo-bar button { flex: 0 0 auto; height: 38px; padding: 0 14px; border-radius: 10px; border: 1px solid rgba(255, 200, 87, .7); background: rgba(255, 200, 87, .15); color: #ffd27a; font-weight: 800; font-size: 14px; }
+/* ---------- Sport → Autre exercice : recherche ---------- */
+.ex-find .g-search { position: relative; }
+.ex-find-x { flex: 0 0 auto; width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--line); background: rgba(3, 8, 18, .6); color: var(--text-dim); font-size: 14px; }
+.ex-find-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 12px; border-radius: 14px; text-align: left;
+  border: 1px solid rgba(56, 200, 255, .2); background: rgba(56, 200, 255, .05); color: var(--text); }
+.ex-find-row:active { transform: scale(.98); }
+.efr-ico { font-size: 22px; flex: 0 0 auto; }
+.efr-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.efr-txt b { font-size: 15px; }
+.efr-txt small { font-size: 12px; color: var(--text-dim); }
+.efr-add { flex: 0 0 auto; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; font-size: 18px; font-weight: 800; color: var(--neon-2, #38c8ff); border: 1px solid rgba(56, 200, 255, .5); }
