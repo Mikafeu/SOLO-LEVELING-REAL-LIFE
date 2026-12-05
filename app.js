@@ -6,7 +6,7 @@
 
 /* ⚠️ À chaque mise à jour : augmenter ce numéro ICI, dans sw.js
    et dans index.html (?v=...). Le script tests/check-version.js vérifie. */
-const APP_VERSION = '3.15.0';
+const APP_VERSION = '3.15.1';
 
 const STORAGE_KEY = 'monSysteme.save';
 const SCHEMA = 1;
@@ -207,6 +207,7 @@ function sanitizeState(raw) {
   s.replacedAt = Number.isFinite(raw.replacedAt) ? raw.replacedAt : 0;
   s.migDay4 = raw.migDay4 === true;
   s.migGym = raw.migGym === true;
+  s.migScale = raw.migScale === true;
   s.tombstones = {};
   if (raw.tombstones && typeof raw.tombstones === 'object') {
     const yearAgo = Date.now() - 400 * 86400000;
@@ -6611,7 +6612,30 @@ document.addEventListener('keydown', e => {
   if (top) { const x = top.querySelector('[data-sheet-x], [data-close]'); if (x) x.click(); }
 });
 
+/* Une seule fois : les mesures de la balance Basic-Fit envoyées en photo (18/11 et 05/12/2026).
+   Rien n'est écrasé : une pesée déjà notée ce jour-là (ou la même mesure notée un autre jour) est gardée telle quelle. */
+const SCALE_SCANS = [
+  { date: '2026-11-18', kg: 95.1, fat: 35, muscle: 62 },
+  { date: '2026-12-05', kg: 96, fat: 36, muscle: 61 },
+];
+function addScaleScansOnce() {
+  if (state.migScale) return [];
+  const added = [];
+  for (const m of SCALE_SCANS) {
+    const sameDay = state.weights.some(w => w.date === m.date);
+    const sameScan = state.weights.some(w => Math.abs(w.kg - m.kg) < 0.05 && w.fat === m.fat);
+    if (sameDay || sameScan) continue;
+    state.weights.push({ id: uid(), date: m.date, kg: m.kg, fat: m.fat, muscle: m.muscle, ts: Date.now() });
+    added.push(m);
+  }
+  state.weights.sort((a, b) => a.date.localeCompare(b.date));
+  state.migScale = true;
+  save();
+  return added;
+}
+
 async function start() {
+  const scansAdded = addScaleScansOnce();
   const movedLate = migrateDayStart();
   const gymRemoved = removeOldGym();
   buildParticles();
@@ -6623,6 +6647,7 @@ async function start() {
   await loadPhotos();
   if (photos.length) render();
   setTimeout(maybeShowMonthReport, 900);
+  if (scansAdded.length) setTimeout(() => toast('Balance ajoutée', scansAdded.map(m => `${fmtDayShort(m.date)} : ${fmtKg(m.kg)} kg · ${m.fat} % graisse`).join(' · ')), 1200);
   if (gymRemoved) setTimeout(() => toast('Salle retirée', `${gymRemoved} validation${gymRemoved > 1 ? 's' : ''} de machine${gymRemoved > 1 ? 's' : ''} supprimée${gymRemoved > 1 ? 's' : ''}. Les machines sont maintenant dans Sport → Autre exercice.`), movedLate ? 5200 : 1500);
   if (movedLate) setTimeout(() => toast('Journées corrigées', `${movedLate} chose${movedLate > 1 ? 's' : ''} notée${movedLate > 1 ? 's' : ''} après minuit ${movedLate > 1 ? 'reviennent' : 'revient'} à la bonne journée (la journée se termine maintenant à 4 h du matin).`), 1500);
   window.Sync.refreshDot();
