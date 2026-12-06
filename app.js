@@ -6,7 +6,7 @@
 
 /* ⚠️ À chaque mise à jour : augmenter ce numéro ICI, dans sw.js
    et dans index.html (?v=...). Le script tests/check-version.js vérifie. */
-const APP_VERSION = '3.15.1';
+const APP_VERSION = '3.15.2';
 
 const STORAGE_KEY = 'monSysteme.save';
 const SCHEMA = 1;
@@ -4784,12 +4784,12 @@ function maybeShowMonthReport() {
 }
 
 /* Jour positif (stats en hausse, quête accomplie) ou négatif (stats en baisse, pénalité) */
+/* Couleur d'un jour = même règle que le graphique des Statistiques : la Puissance a monté (vert) ou baissé (rouge)
+   par rapport à la veille. La quête ratée compte déjà (elle fait baisser la Discipline), elle ne force plus le rouge. */
 function dayMood(k, hst, qh) {
   const v = hst.history.get(k), p = hst.history.get(addDays(k, -1));
-  let score = 0;
-  if (v && p) score += powerOf(v) - powerOf(p);
-  if (qh.done.has(k)) score += 0.05;
-  if (qh.failed.has(k)) score -= 0.2;
+  if (!v || !p) return '';
+  const score = powerOf(v) - powerOf(p);
   if (Math.abs(score) < 0.005) return '';
   return score > 0 ? 'pos' : 'neg';
 }
