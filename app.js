@@ -6,7 +6,7 @@
 
 /* ⚠️ À chaque mise à jour : augmenter ce numéro ICI, dans sw.js
    et dans index.html (?v=...). Le script tests/check-version.js vérifie. */
-const APP_VERSION = '3.15.2';
+const APP_VERSION = '3.16.0';
 
 const STORAGE_KEY = 'monSysteme.save';
 const SCHEMA = 1;
@@ -95,6 +95,42 @@ const GYM_MACHINES = [
 ].map(([id, name, group, muscle, diff, sets, art, kw]) => ({ id, name, group, muscle, diff, sets, art, kw }));
 const GYM_BY_ID = Object.fromEntries(GYM_MACHINES.map(m => [m.id, m]));
 
+/* Entraînement : muscles et parties (bibliothèque d'exercices modifiable, voir « ENTRAÎNEMENT » plus bas) */
+const TRAIN_GROUPS = [
+  { key: 'epaules', label: 'Épaules', icon: '🛡️', parts: [
+    { key: 'avant', label: 'Avant d’épaule', sub: 'deltoïde antérieur' }, { key: 'milieu', label: 'Milieu d’épaule', sub: 'deltoïde latéral' },
+    { key: 'arriere', label: 'Arrière d’épaule', sub: 'deltoïde postérieur' }, { key: 'coiffe', label: 'Coiffe des rotateurs', sub: 'stabilité de l’épaule' }] },
+  { key: 'pecs', label: 'Pecs', icon: '🦾', parts: [{ key: 'haut', label: 'Haut des pecs', sub: '' }, { key: 'milieu', label: 'Milieu des pecs', sub: '' }, { key: 'bas', label: 'Bas des pecs', sub: '' }] },
+  { key: 'dos', label: 'Dos', icon: '🦅', parts: [{ key: 'largeur', label: 'Largeur', sub: 'grand dorsal' }, { key: 'epaisseur', label: 'Épaisseur', sub: 'milieu du dos' }, { key: 'lombaires', label: 'Lombaires', sub: 'bas du dos' }] },
+  { key: 'jambes', label: 'Jambes', icon: '🦵', parts: [{ key: 'quadri', label: 'Quadriceps', sub: '' }, { key: 'ischios', label: 'Ischio-jambiers', sub: '' }, { key: 'fessiers', label: 'Fessiers', sub: '' }, { key: 'mollets', label: 'Mollets', sub: '' }] },
+  { key: 'bras', label: 'Bras', icon: '💪', parts: [{ key: 'biceps', label: 'Biceps', sub: '' }, { key: 'triceps', label: 'Triceps', sub: '' }, { key: 'avantbras', label: 'Avant-bras', sub: '' }] },
+  { key: 'abdos', label: 'Abdos', icon: '🔥', parts: [{ key: 'droit', label: 'Grand droit', sub: '' }, { key: 'obliques', label: 'Obliques', sub: '' }, { key: 'gainage', label: 'Gainage', sub: '' }] },
+];
+const trainGroup = k => TRAIN_GROUPS.find(g => g.key === k) || TRAIN_GROUPS[0];
+const trainPart = (g, p) => trainGroup(g).parts.find(x => x.key === p) || trainGroup(g).parts[0];
+/* gros exercice (développé, tirage…) ou petit exercice (élévations, isolation) : sert au calcul de l'XP */
+const TRAIN_KIND = { gros: { coef: 1.5, standard: 0.6, fort: 60, legendaire: 90, label: 'Gros exercice', hint: 'développé, tirage, squat…' }, petit: { coef: 1, standard: 0.2, fort: 25, legendaire: 40, label: 'Petit exercice', hint: 'élévations, isolation, poulie…' } };
+const TRAIN_DEFAULTS = [
+  ['tr-dev-militaire', 'Développé militaire à la barre (debout ou assis)', 'epaules', 'avant', 'gros'],
+  ['tr-dev-halteres', 'Développé épaules aux haltères', 'epaules', 'avant', 'gros'],
+  ['tr-dev-arnold', 'Développé Arnold', 'epaules', 'avant', 'gros'],
+  ['tr-dev-machine', 'Développé épaules à la machine', 'epaules', 'avant', 'gros'],
+  ['tr-elev-frontales', 'Élévations frontales (haltères, barre, disque ou poulie)', 'epaules', 'avant', 'petit'],
+  ['tr-elev-lat-halteres', 'Élévations latérales aux haltères', 'epaules', 'milieu', 'petit'],
+  ['tr-elev-lat-poulie', 'Élévations latérales à la poulie (un bras)', 'epaules', 'milieu', 'petit'],
+  ['tr-elev-lat-machine', 'Élévations latérales à la machine', 'epaules', 'milieu', 'petit'],
+  ['tr-tirage-menton', 'Tirage menton (upright row), prise large', 'epaules', 'milieu', 'gros'],
+  ['tr-oiseau-halteres', 'Oiseau aux haltères (penché en avant)', 'epaules', 'arriere', 'petit'],
+  ['tr-reverse-fly', 'Reverse fly à la machine (pec deck inversé)', 'epaules', 'arriere', 'petit'],
+  ['tr-face-pull', 'Face pull à la poulie', 'epaules', 'arriere', 'petit'],
+  ['tr-oiseau-poulie', 'Oiseau à la poulie (câbles croisés)', 'epaules', 'arriere', 'petit'],
+  ['tr-rot-externes', 'Rotations externes à la poulie ou à l’élastique', 'epaules', 'coiffe', 'petit'],
+  ['tr-rot-internes', 'Rotations internes à la poulie ou à l’élastique', 'epaules', 'coiffe', 'petit'],
+];
+const TRAIN_SEED = 1; // monter ce numéro pour ajouter de nouveaux exercices par défaut sans toucher à ceux de l'utilisateur
+const TRAIN_RECORD_XP = 25; // bonus par record personnel battu
+const TRAIN_DRAFT_KEY = 'monSysteme.trainDraft';
+
 /* Ce que j'ai mal fait : retire de l'XP et fait baisser les stats concernées */
 const DEFAULT_BAD = [
   { id: 'b-reseaux', name: 'TikTok / réseaux', icon: '📱', stats: ['concentration', 'discipline'] },
@@ -176,12 +212,13 @@ function freshState() {
     meals: [],
     journals: [],
     bilans: [],       // saisie du jour : ce que j'ai accompli / ce qui m'a fait perdre du temps
-    questCfg: { pushups: 100, sport: 30, focus: 60, meals: 3, bilan: true, waste: 60 },
+    questCfg: { pushups: 100, sport: 30, focus: 60, meals: 3, bilan: true, waste: 60, shSpans: [] },
     reps: [],         // pompes (et autres répétitions) : { id, date, ts, n }
     customFoods: [],  // mes aliments (valeurs d'étiquette) : { id, name, per100:{kcal,p,g,l}, portion, ts, u }
     customExercises: [], // mes exercices : { id, nom, type, coef, ts, u }
     customJunk: [],   // mes produits de malbouffe : { id, e, nom, kcal, ts, u }
     gym: [],          // salle : machines validées { id, date, m, ts, u } (une par machine et par jour)
+    trainEx: [],      // Entraînement : ma bibliothèque d'exercices { id, nom, grp, part, kind, ts, u }
     dayScreens: [],   // bilan nutrition de la journée lu sur un screen : { id, date, kcal, p, g, l, ok, op, og, ol, src, appli, ts, u }
     seenReports: [],
     tombstones: {},   // id supprimé → date (pour propager les suppressions entre appareils)
@@ -208,6 +245,7 @@ function sanitizeState(raw) {
   s.migDay4 = raw.migDay4 === true;
   s.migGym = raw.migGym === true;
   s.migScale = raw.migScale === true;
+  s.trainSeed = Number.isFinite(raw.trainSeed) ? raw.trainSeed : 0;
   s.tombstones = {};
   if (raw.tombstones && typeof raw.tombstones === 'object') {
     const yearAgo = Date.now() - 400 * 86400000;
@@ -306,6 +344,8 @@ function sanitizeState(raw) {
       sport: inR(q.sport, 0, 600) ? q.sport : 30, focus: inR(q.focus, 0, 900) ? q.focus : 60,
       meals: inR(q.meals, 0, 4) ? q.meals : 3, bilan: q.bilan !== false, waste: inR(q.waste, 0, 600) ? q.waste : 60,
       pushups: inR(q.pushups, 0, 2000) ? q.pushups : 100,
+      // quête bonus « Séance épaules » : périodes où elle était activée [du, au] (au = null : toujours active)
+      shSpans: Array.isArray(q.shSpans) ? q.shSpans.filter(x => Array.isArray(x) && isValidKey(x[0]) && (x[1] === null || isValidKey(x[1]))).slice(-50).map(x => [x[0], x[1]]) : [],
     };
   }
   const n2 = v => (Number.isFinite(v) && v >= 0 && v <= 1000 ? Math.round(v * 10) / 10 : 0);
@@ -324,6 +364,10 @@ function sanitizeState(raw) {
   s.customJunk = (Array.isArray(raw.customJunk) ? raw.customJunk : [])
     .filter(x => x && typeof x.nom === 'string' && inR(x.kcal, 1, 5000))
     .map(x => ({ id: typeof x.id === 'string' ? x.id : uid(), e: typeof x.e === 'string' ? x.e.slice(0, 12) : 'autre', nom: x.nom.slice(0, 50), kcal: Math.round(x.kcal), ts: Number.isFinite(x.ts) ? x.ts : 0, u: Number.isFinite(x.u) ? x.u : 0 }));
+  s.trainEx = (Array.isArray(raw.trainEx) ? raw.trainEx : [])
+    .filter(x => x && typeof x.id === 'string' && typeof x.nom === 'string' && x.nom.trim() && TRAIN_GROUPS.some(g => g.key === x.grp))
+    .map(x => ({ id: x.id.slice(0, 40), nom: x.nom.slice(0, 60), grp: x.grp, part: trainGroup(x.grp).parts.some(p => p.key === x.part) ? x.part : trainGroup(x.grp).parts[0].key,
+      kind: x.kind === 'gros' ? 'gros' : 'petit', ts: Number.isFinite(x.ts) ? x.ts : 0, u: Number.isFinite(x.u) ? x.u : 0 }));
   const seenGym = new Set();
   s.gym = (Array.isArray(raw.gym) ? raw.gym : [])
     .filter(x => x && isValidKey(x.date) && typeof x.m === 'string' && GYM_BY_ID[x.m] && !seenGym.has(x.date + x.m) && seenGym.add(x.date + x.m))
@@ -906,9 +950,9 @@ const cf = (key, fallback) => (anim.prev && anim.prev[key] != null ? anim.prev[k
 /* =========================================================
    Navigation
    ========================================================= */
-const TITLES = { home: 'Statut du joueur', today: 'Quêtes du jour', meals: 'Repas & nutrition', stats: 'Statistiques', history: 'Journal des quêtes', settings: 'Réglages' };
+const TITLES = { home: 'Statut du joueur', today: 'Quêtes du jour', train: 'Entraînement', meals: 'Repas & nutrition', stats: 'Statistiques', history: 'Journal des quêtes', settings: 'Réglages' };
 let currentTab = 'home';
-const ui = { calMonth: null, selectedDay: null, holoMode: 'now', holoRank: null, day0: false, statsTab: 'stats', chartKey: 'power', chartTf: 'J', photoPose: 'face', mealDay: null, todayDay: null };
+const ui = { calMonth: null, selectedDay: null, holoMode: 'now', holoRank: null, day0: false, statsTab: 'stats', chartKey: 'power', chartTf: 'J', photoPose: 'face', mealDay: null, todayDay: null, trainGrp: 'epaules', trainEdit: false };
 /* Jour affiché dans « Aujourd'hui » : aujourd'hui, ou un jour passé à compléter (30 jours max) */
 const BACKFILL_DAYS = 30;
 const todayView = () => (ui.todayDay && ui.todayDay < todayKey() && ui.todayDay >= addDays(todayKey(), -BACKFILL_DAYS) ? ui.todayDay : todayKey());
@@ -924,7 +968,7 @@ function go(tab) {
 
 function render() {
   const view = $('#view');
-  const fn = { home: renderHome, today: renderToday, meals: renderMeals, stats: renderStatsTab, history: renderHistory, settings: renderSettings }[currentTab];
+  const fn = { home: renderHome, today: renderToday, train: renderTrain, meals: renderMeals, stats: renderStatsTab, history: renderHistory, settings: renderSettings }[currentTab];
   view.innerHTML = fn();
   // entrée "hologramme" : les blocs apparaissent en cascade
   [...view.children].forEach((el, i) => { el.style.setProperty('--i', Math.min(i, 10)); el.classList.add('enter'); });
@@ -2677,6 +2721,260 @@ function exFindHtml(q, exs) {
     + `<button type="button" class="btn small block g-create" data-exnew="${esc(qq.slice(0, 40))}">＋ Créer mon exercice « ${esc(qq.slice(0, 40))} »</button>`;
 }
 
+/* =========================================================
+   ENTRAÎNEMENT : bibliothèque d'exercices par muscle, séance rapide, records
+   Une séance terminée = une entrée Sport (XP, stat Physique, historique, quête « Entraînement physique »).
+   ========================================================= */
+function trainSeed() {
+  if ((state.trainSeed || 0) >= TRAIN_SEED) return;
+  const have = new Set(state.trainEx.map(x => x.id));
+  for (const [id, nom, grp, part, kind] of TRAIN_DEFAULTS) if (!have.has(id) && !state.tombstones[id]) state.trainEx.push({ id, nom, grp, part, kind, ts: 1, u: 1 });
+  state.trainSeed = TRAIN_SEED;
+  save();
+}
+/* définition « exercice » pour le calcul d'XP de l'app (même formule que le Sport) */
+const trainDef = x => ({ id: x.id, nom: x.nom, icone: trainGroup(x.grp).icon, type: 'charge', ...TRAIN_KIND[x.kind === 'gros' ? 'gros' : 'petit'], grp: x.grp, part: x.part });
+/* dernier poids et record de chaque exercice (d'après les séances enregistrées) */
+let _trStats = { k: '', v: null };
+function trainStats() {
+  const k = state.logs.length + '|' + state.logs.reduce((s, l) => s + (l.ex ? l.ex.length : 0) + (l.xp || 0), 0);
+  if (_trStats.k === k) return _trStats.v;
+  const v = new Map();
+  for (const l of state.logs.filter(x => Array.isArray(x.ex)).sort((a, b) => (a.date + a.ts).localeCompare(b.date + b.ts))) {
+    for (const e of l.ex) {
+      if (e.type !== 'charge') continue;
+      const o = v.get(e.id) || { last: null, best: null };
+      o.last = { kg: e.kg, sets: e.sets, reps: e.reps, date: l.date };
+      if (!o.best || e.kg > o.best.kg || (e.kg === o.best.kg && e.reps > o.best.reps)) o.best = { kg: e.kg, reps: e.reps, date: l.date };
+      v.set(e.id, o);
+    }
+  }
+  _trStats = { k, v };
+  return v;
+}
+/* séance en cours : gardée dans le téléphone même si l'app est fermée */
+function trainDraft() { try { const d = JSON.parse(localStorage.getItem(TRAIN_DRAFT_KEY) || 'null'); return d && Array.isArray(d.items) ? d : null; } catch (_) { return null; } }
+function saveTrainDraft(d) { try { if (d && d.items.length) localStorage.setItem(TRAIN_DRAFT_KEY, JSON.stringify(d)); else localStorage.removeItem(TRAIN_DRAFT_KEY); } catch (_) {} }
+function trainAdd(id) {
+  const x = state.trainEx.find(e => e.id === id);
+  if (!x) return;
+  const d = trainDraft() || { date: todayKey(), start: Date.now(), items: [], min: null };
+  if (d.items.some(i => i.id === id)) { toast('Déjà dans la séance', x.nom); return; }
+  const st = trainStats().get(id);
+  d.items.push({ id, sets: st && st.last ? st.last.sets || 3 : 3, reps: st && st.last ? st.last.reps || 10 : 10, kg: st && st.last ? st.last.kg : 0, note: '' });
+  saveTrainDraft(d); sfx('tap'); haptic();
+  refreshTrain();
+  const el = document.querySelector(`[data-tr-item="${id}"]`); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+const trainElapsed = d => Math.max(10, Math.min(180, Math.round((Date.now() - d.start) / 60000 / 5) * 5));
+function trainPreview(d) {
+  const bw = currentWeight(), stats = trainStats();
+  let xp = 0, recs = 0;
+  const rows = d.items.map(it => {
+    const x = state.trainEx.find(e => e.id === it.id); if (!x) return null;
+    const def = trainDef(x), st = stats.get(it.id), best = st && st.best ? st.best.kg : null;
+    const c = exCalc(def, it, bw, best);
+    const rec = best != null && it.kg > best && it.kg > 0;
+    xp += c.xp + (rec ? TRAIN_RECORD_XP : 0); if (rec) recs++;
+    return { it, x, def, c, rec, st };
+  }).filter(Boolean);
+  const min = d.min || trainElapsed(d);
+  xp += Math.round(min * REGLAGES_SPORT.xpParMinute);
+  return { rows, xp, recs, min };
+}
+function trainSessionHtml(d) {
+  if (!d) return '';
+  const p = trainPreview(d);
+  const stp = (id, f, v, lab, step, dec) => `<div class="trf"><span>${lab}</span><div class="trs"><button type="button" data-tr-step="${id}:${f}:-${step}" aria-label="moins">−</button><input inputmode="${dec ? 'decimal' : 'numeric'}" data-tr-in="${id}:${f}" value="${v === 0 && f === 'kg' ? '0' : fmtG(v)}"><button type="button" data-tr-step="${id}:${f}:${step}" aria-label="plus">+</button></div></div>`;
+  return `
+      <div class="panel-head"><div class="panel-title">⚔ Séance en cours</div><div class="tr-live">${fmtDayShort(d.date)} · ${p.rows.length} exercice${p.rows.length > 1 ? 's' : ''}</div></div>
+      ${d.date !== todayKey() ? `<div class="tr-old">⚠ Séance commencée le ${esc(fmtDayLong(d.date))} : elle sera enregistrée à ce jour-là.<button type="button" class="btn small" data-tr-today="1">La mettre à aujourd’hui</button></div>` : ''}
+      ${p.rows.map(r => `
+        <div class="tr-item ${r.rec ? 'rec' : ''}" data-tr-item="${r.it.id}">
+          <div class="tr-item-head"><b>${esc(r.x.nom)}</b><button type="button" class="fc-x" data-tr-rm="${r.it.id}" aria-label="Retirer">✕</button></div>
+          <div class="tr-item-sub">${esc(trainPart(r.x.grp, r.x.part).label)}${r.st && r.st.best ? ` · record ${fmtG(r.st.best.kg)} kg` : ' · première fois'}</div>
+          <div class="tr-fields">${stp(r.it.id, 'sets', r.it.sets, 'Séries', 1)}${stp(r.it.id, 'reps', r.it.reps, 'Répétitions', 1)}${stp(r.it.id, 'kg', r.it.kg, 'Poids (kg)', 2.5, true)}</div>
+          <input class="input tr-note" data-tr-note="${r.it.id}" maxlength="120" placeholder="Note (facultatif)" value="${esc(r.it.note || '')}">
+          <div class="tr-item-foot">${r.rec ? `<span class="tr-rec">🏆 NOUVEAU RECORD · +${TRAIN_RECORD_XP} XP</span>` : '<span></span>'}<b>+${r.c.xp} XP</b></div>
+        </div>`).join('')}
+      <div class="tr-dur"><span>Durée de la séance</span><div class="trs"><button type="button" data-tr-dur="-5">−</button><b>${fmtMinutes(p.min)}</b><button type="button" data-tr-dur="5">+</button></div></div>
+      <button type="button" class="btn primary block tr-finish" data-tr-finish="1">✓ Terminer la séance · +${fmtNum(p.xp)} XP${p.recs ? ` · ${p.recs} record${p.recs > 1 ? 's' : ''} 🏆` : ''}</button>
+      <button type="button" class="btn small ghost block" style="margin-top:8px" data-tr-cancel="1">Annuler la séance</button>`;
+}
+function trainLibHtml() {
+  const g = trainGroup(ui.trainGrp || 'epaules'), stats = trainStats(), d = trainDraft(), inDraft = new Set(d ? d.items.map(i => i.id) : []), edit = !!ui.trainEdit;
+  const doneToday = trainPartsDone(todayKey(), g.key);
+  return g.parts.map(p => {
+    const list = state.trainEx.filter(x => x.grp === g.key && x.part === p.key);
+    return `
+      <div class="tr-part">
+        <div class="tr-part-head"><b>${esc(p.label)}</b>${p.sub ? `<small>${esc(p.sub)}</small>` : ''}${doneToday.has(p.key) ? '<span class="tr-done">✓ fait aujourd’hui</span>' : ''}</div>
+        ${list.map(x => { const st = stats.get(x.id); return `
+          <div class="tr-row ${inDraft.has(x.id) ? 'in' : ''}">
+            <div class="tr-row-txt"><b>${esc(x.nom)}</b><small>${st && st.last ? `Dernier : ${st.last.sets}×${st.last.reps} à ${fmtG(st.last.kg)} kg · <span class="tr-pr">Record : ${fmtG(st.best.kg)} kg</span>` : 'Jamais fait'}</small></div>
+            ${edit ? `<button type="button" class="tr-ico" data-tr-edit="${x.id}" aria-label="Modifier">✎</button><button type="button" class="tr-ico danger" data-tr-del="${x.id}" aria-label="Supprimer">✕</button>`
+              : inDraft.has(x.id) ? '<span class="tr-in">✓</span>' : `<button type="button" class="tr-add" data-tr-add="${x.id}" aria-label="Ajouter à la séance">＋</button>`}
+          </div>`; }).join('') || '<p class="small faint" style="margin:4px 0 8px">Aucun exercice ici pour l’instant.</p>'}
+        ${edit ? `<button type="button" class="btn small ghost block" data-tr-new="${g.key}:${p.key}">＋ Ajouter un exercice</button>` : ''}
+      </div>`;
+  }).join('');
+}
+/* parties travaillées un jour donné (pour la quête « Séance épaules ») */
+function trainPartsDone(date, grp) {
+  const s = new Set();
+  for (const l of state.logs) if (l.date === date && Array.isArray(l.ex)) for (const e of l.ex) if (e.grp === grp && e.part) s.add(e.part);
+  return s;
+}
+function trainHistoryHtml() {
+  const logs = state.logs.filter(l => l.train).sort((a, b) => (b.date + b.ts).localeCompare(a.date + a.ts)).slice(0, 12);
+  if (!logs.length) return '<p class="small muted" style="margin:0">Aucune séance enregistrée pour l’instant. Elles apparaissent aussi dans l’Historique, jour par jour.</p>';
+  return logs.map(l => `
+    <div class="entry"><div class="entry-body"><div class="entry-title">${esc(l.name)}</div>
+      <div class="entry-meta">${esc(capFirst(fmtDayLong(l.date)))} · ${esc(exDetail(l))}${(l.ex || []).some(e => e.note) ? '<br>' + l.ex.filter(e => e.note).map(e => `📝 ${esc(e.nom)} : ${esc(e.note)}`).join('<br>') : ''}</div></div>
+      <div class="entry-xp">+${fmtNum(l.xp)}</div><button class="icon-btn danger" data-del-log="${esc(l.id)}" aria-label="Supprimer">✕</button></div>`).join('');
+}
+function renderTrain() {
+  trainSeed();
+  const g = trainGroup(ui.trainGrp || 'epaules'), d = trainDraft();
+  const sq = shoulderQuestOn(todayKey()), parts = trainPartsDone(todayKey(), 'epaules');
+  return `
+    <section class="panel tr-top">
+      <div class="g-title"><span class="g-tag">[SYSTÈME] SALLE D’ENTRAÎNEMENT</span><b>Choisis ton muscle</b></div>
+      <div class="tr-groups">${TRAIN_GROUPS.map(x => `<button type="button" class="tr-grp ${x.key === g.key ? 'on' : ''}" data-tr-grp="${x.key}"><span>${x.icon}</span>${x.label}</button>`).join('')}</div>
+      ${g.key === 'epaules' ? `<div class="tr-quest ${sq ? 'on' : ''}"><div><b>Quête « Séance épaules »</b><small>1 exercice par partie : avant, milieu, arrière, coiffe · ${parts.size}/4 aujourd’hui</small></div>
+        <button type="button" class="btn small ${sq ? '' : 'primary'}" data-tr-quest="1">${sq ? 'Retirer de ma quête' : 'Ajouter à ma quête'}</button></div>` : ''}
+    </section>
+    <section class="panel tr-session" id="tr-session" ${d ? '' : 'hidden'}>${trainSessionHtml(d)}</section>
+    <section class="panel">
+      <div class="panel-head"><div class="panel-title">${g.icon} ${esc(g.label)}</div><button type="button" class="btn small ghost" data-tr-editmode="1">${ui.trainEdit ? '✓ Fini' : '✏️ Modifier la liste'}</button></div>
+      <div id="tr-lib">${trainLibHtml()}</div>
+      ${ui.trainEdit ? '' : '<p class="small faint" style="margin:10px 0 0">Touche ＋ pour mettre un exercice dans ta séance. Les valeurs de ta dernière fois sont déjà remplies.</p>'}
+    </section>
+    <section class="panel"><div class="panel-head"><div class="panel-title">Mes séances</div></div>${trainHistoryHtml()}</section>`;
+}
+function refreshTrain() {
+  const d = trainDraft(), s = $('#tr-session'), lib = $('#tr-lib');
+  if (s) { s.hidden = !d; s.innerHTML = trainSessionHtml(d); }
+  if (lib) lib.innerHTML = trainLibHtml();
+}
+function trainEdit(id, grpPart) {
+  const x = id ? state.trainEx.find(e => e.id === id) : null;
+  let [grp, part] = x ? [x.grp, x.part] : (grpPart || 'epaules:avant').split(':');
+  let kind = x ? x.kind : 'petit';
+  const partsHtml = () => trainGroup(grp).parts.map(p => `<button type="button" class="fchip ${p.key === part ? 'on' : ''}" data-te-part="${p.key}">${esc(p.label)}</button>`).join('');
+  openSheet({
+    tag: '[SYSTÈME] Bibliothèque',
+    title: x ? '✎ Modifier l’exercice' : '＋ Nouvel exercice',
+    body: `
+      <label class="field"><span>Nom</span><input class="input" id="te-nom" maxlength="60" value="${x ? esc(x.nom) : ''}" placeholder="Ex : Développé incliné aux haltères"></label>
+      <div class="field"><span>Muscle</span></div><div class="ex-durs" id="te-grps">${TRAIN_GROUPS.map(g => `<button type="button" class="fchip ${g.key === grp ? 'on' : ''}" data-te-grp="${g.key}">${g.icon} ${g.label}</button>`).join('')}</div>
+      <div class="field" style="margin-top:10px"><span>Partie</span></div><div class="ex-durs" id="te-parts">${partsHtml()}</div>
+      <div class="field" style="margin-top:10px"><span>Type</span></div><div class="seg" id="te-kind">${Object.entries(TRAIN_KIND).map(([k, v]) => `<button type="button" class="${k === kind ? 'on' : ''}" data-te-kind="${k}">${v.label}</button>`).join('')}</div>
+      <p class="small faint" style="margin:6px 0 0">Gros exercice : ${TRAIN_KIND.gros.hint} · Petit exercice : ${TRAIN_KIND.petit.hint}</p>
+      <button type="button" class="btn primary block" style="margin-top:14px" data-te-save="1">✓ Enregistrer</button>`,
+    onMount(sheet, close) {
+      sheet.addEventListener('click', e => {
+        const t = e.target;
+        const gb = t.closest('[data-te-grp]'); if (gb) { grp = gb.dataset.teGrp; part = trainGroup(grp).parts[0].key; sheet.querySelectorAll('[data-te-grp]').forEach(b => b.classList.toggle('on', b === gb)); $('#te-parts', sheet).innerHTML = partsHtml(); return; }
+        const pb = t.closest('[data-te-part]'); if (pb) { part = pb.dataset.tePart; sheet.querySelectorAll('[data-te-part]').forEach(b => b.classList.toggle('on', b === pb)); return; }
+        const kb = t.closest('[data-te-kind]'); if (kb) { kind = kb.dataset.teKind; sheet.querySelectorAll('[data-te-kind]').forEach(b => b.classList.toggle('on', b === kb)); return; }
+        if (t.closest('[data-te-save]')) {
+          const nom = $('#te-nom', sheet).value.trim();
+          if (!nom) { toast('Nom manquant', 'Écris le nom de l’exercice.', 'warn'); return; }
+          if (x) Object.assign(x, { nom: nom.slice(0, 60), grp, part, kind, u: Date.now() });
+          else state.trainEx.push({ id: 'tr-u' + uid(), nom: nom.slice(0, 60), grp, part, kind, ts: Date.now(), u: Date.now() });
+          touchSettings(); save(); close(null);
+          ui.trainGrp = grp; render();
+          toast(x ? 'Exercice modifié' : 'Exercice ajouté', `${nom} · ${trainGroup(grp).label} · ${trainPart(grp, part).label}`);
+        }
+      });
+    },
+  });
+}
+async function trainDelete(id) {
+  const x = state.trainEx.find(e => e.id === id);
+  if (!x) return;
+  if (!(await confirmBox('Supprimer cet exercice ?', `${esc(x.nom)} sera retiré de ta liste. Tes séances déjà faites restent dans l’historique.`, 'Supprimer', true))) return;
+  tomb(id);
+  state.trainEx = state.trainEx.filter(e => e.id !== id);
+  const d = trainDraft(); if (d) { d.items = d.items.filter(i => i.id !== id); saveTrainDraft(d); }
+  touchSettings(); save(); render();
+  toast('Exercice supprimé', x.nom);
+}
+function trainFinish() {
+  const d = trainDraft();
+  if (!d || !d.items.length) return;
+  const p = trainPreview(d);
+  if (!p.rows.length) { saveTrainDraft(null); refreshTrain(); return; }
+  const act = state.activities.find(a => a.id === 'sport') || { id: 'sport', name: 'Sport', icon: '🏋️', stats: ['physique', 'discipline'], difficulty: 'normal' };
+  const date = d.date && d.date <= todayKey() ? d.date : todayKey();
+  const before = levelInfo(totalXp()), statsBefore = computeStats(state.logs, todayKey()).values;
+  const ex = p.rows.map(r => ({ id: r.x.id, nom: r.x.nom.slice(0, 60), type: 'charge', coef: r.def.coef, reps: Math.round(r.it.reps || 0), sets: Math.round(r.it.sets || 1), kg: r.it.kg || 0, min: 0,
+    xp: r.c.xp + (r.rec ? TRAIN_RECORD_XP : 0), tier: r.c.tier, rec: r.rec, grp: r.x.grp, part: r.x.part, ...(r.it.note ? { note: r.it.note.slice(0, 120) } : {}) }));
+  const tier = ex.reduce((t, e) => (TIER_RANK[e.tier] > TIER_RANK[t] ? e.tier : t), 'normal');
+  const grps = [...new Set(ex.map(e => e.grp))];
+  const pts = p.rows.reduce((s, r) => s + Math.min(4, r.c.pts / 100), 0) + p.min / RULES.minutesPerPoint;
+  const log = { id: uid(), date, ts: Date.now(), activityId: act.id, name: `Entraînement · ${grps.map(k => trainGroup(k).label).join(' + ')}`, icon: '🏋️', minutes: p.min, note: '',
+    stats: [...act.stats], difficulty: act.difficulty, xp: Math.max(1, p.xp), quality: 1, verdict: '', ex, tier, train: grps.join(','), pts: Math.min(50, pts) };
+  const qBefore = dailyQuest(date), sqBefore = shoulderQuest(date);
+  ui.lastLogId = log.id;
+  snapshotForAnim();
+  state.logs.push(log);
+  save();
+  saveTrainDraft(null);
+  const sqAfter = shoulderQuest(date), sqWon = sqAfter.on && sqAfter.done && !sqBefore.done;
+  offerUndo(log.id);
+  render();
+  const statsAfter = computeStats(state.logs, todayKey()).values;
+  const gains = STAT_KEYS.map(k => ({ k, d: statsAfter[k] - statsBefore[k] })).filter(g => g.d >= 0.01).map(g => `${statByKey[g.k].name} +${g.d.toFixed(2).replace('.', ',')}`);
+  const recs = ex.filter(e => e.rec);
+  const lines = [...recs.map(e => `🏆 Record : ${e.nom} · ${fmtG(e.kg)} kg (+${TRAIN_RECORD_XP} XP)`), ...(dayPosXp(date) > REGLAGES_RANGS.xpMaxParJour ? [`Plafond du jour atteint (${REGLAGES_RANGS.xpMaxParJour} XP) : le reste ne compte pas pour le niveau.`] : [])];
+  let anim;
+  if (tier === 'legendaire') { sfx('legend'); haptic(3); anim = celebrate({ kind: 'legend', title: 'EXPLOIT LÉGENDAIRE', icon: '👑', big: `+${log.xp} XP`, count: log.xp, sub: exDetail(log), chips: gains, lines }); }
+  else if (recs.length) { sfx('fort'); haptic(2); anim = celebrate({ kind: 'win', title: recs.length > 1 ? `${recs.length} NOUVEAUX RECORDS` : 'NOUVEAU RECORD', icon: '🏆', big: `+${log.xp} XP`, count: log.xp, sub: exDetail(log), chips: gains, lines }); }
+  else { sfx('success'); haptic(); anim = Promise.resolve(toast(`Séance terminée · +${log.xp} XP`, `${ex.length} exercice${ex.length > 1 ? 's' : ''} · ${fmtMinutes(p.min)}${gains.length ? ' · ' + gains.join(', ') : ''}`)); }
+  anim.then(() => questCompletedCheck(qBefore.done, date))
+    .then(() => sqWon ? celebrate({ kind: 'win', icon: '🛡️', title: '[QUÊTE BONUS] SÉANCE ÉPAULES', big: `+${SHOULDER_QUEST_XP} XP`, count: SHOULDER_QUEST_XP, sub: 'Avant, milieu, arrière et coiffe : les 4 parties de l’épaule sont travaillées.', chips: ['Avant', 'Milieu', 'Arrière', 'Coiffe'] }) : null)
+    .then(() => {
+    const lvNow = levelInfo(totalXp());
+    if (lvNow.level > before.level) { const rb = rankFor(before.level), ra = rankFor(lvNow.level); showLevelUp(lvNow.level, ra.letter !== rb.letter ? ra : null); }
+  });
+}
+/* activer / retirer la quête bonus : les jours passés gardent leur réglage */
+function setShoulderQuest(on) {
+  const sp = state.questCfg.shSpans || (state.questCfg.shSpans = []);
+  const today = todayKey(), last = sp[sp.length - 1];
+  if (on) { if (!(last && !last[1])) sp.push([today, null]); }
+  else if (last && !last[1]) { if (last[0] >= today) sp.pop(); else last[1] = addDays(today, -1); }
+  touchSettings(); save();
+}
+function trainClick(t) {
+  const gb = t.closest('[data-tr-grp]'); if (gb) { ui.trainGrp = gb.dataset.trGrp; haptic(); render(); return true; }
+  const ad = t.closest('[data-tr-add]'); if (ad) { trainAdd(ad.dataset.trAdd); return true; }
+  const rm = t.closest('[data-tr-rm]'); if (rm) { const d = trainDraft(); if (d) { d.items = d.items.filter(i => i.id !== rm.dataset.trRm); saveTrainDraft(d); } refreshTrain(); return true; }
+  const st = t.closest('[data-tr-step]');
+  if (st) {
+    const [id, f, dl] = st.dataset.trStep.split(':'), d = trainDraft(), it = d && d.items.find(i => i.id === id);
+    if (it) { const lim = { sets: [1, 20], reps: [1, 100], kg: [0, 500] }[f]; it[f] = Math.max(lim[0], Math.min(lim[1], Math.round(((it[f] || 0) + +dl) * 10) / 10)); saveTrainDraft(d); haptic(); refreshTrain(); }
+    return true;
+  }
+  if (t.closest('[data-tr-today]')) { const d = trainDraft(); if (d) { d.date = todayKey(); d.start = Date.now(); saveTrainDraft(d); refreshTrain(); toast('Séance mise à aujourd’hui'); } return true; }
+  const du = t.closest('[data-tr-dur]'); if (du) { const d = trainDraft(); if (d) { d.min = Math.max(5, Math.min(300, (d.min || trainElapsed(d)) + +du.dataset.trDur)); saveTrainDraft(d); haptic(); refreshTrain(); } return true; }
+  if (t.closest('[data-tr-finish]')) { ui.tapRect = t.closest('[data-tr-finish]').getBoundingClientRect(); trainFinish(); return true; }
+  if (t.closest('[data-tr-cancel]')) { confirmBox('Annuler la séance ?', 'Les exercices de cette séance ne seront pas enregistrés.', 'Annuler la séance', true).then(ok => { if (ok) { saveTrainDraft(null); refreshTrain(); } }); return true; }
+  if (t.closest('[data-tr-editmode]')) { ui.trainEdit = !ui.trainEdit; render(); return true; }
+  const ed = t.closest('[data-tr-edit]'); if (ed) { trainEdit(ed.dataset.trEdit); return true; }
+  const nw = t.closest('[data-tr-new]'); if (nw) { trainEdit(null, nw.dataset.trNew); return true; }
+  const dl = t.closest('[data-tr-del]'); if (dl) { trainDelete(dl.dataset.trDel); return true; }
+  if (t.closest('[data-tr-quest]')) {
+    const on = !shoulderQuestOn(todayKey());
+    setShoulderQuest(on); render();
+    toast(on ? 'Quête ajoutée' : 'Quête retirée', on ? 'Séance épaules : 1 exercice par partie (avant, milieu, arrière, coiffe).' : 'La séance épaules n’est plus dans ta quête du jour.');
+    return true;
+  }
+  return false;
+}
+
 /* ---------- Retour en arrière : « ↶ Annuler » juste après avoir noté quelque chose ---------- */
 let _undoTimer = null;
 function offerUndo(logId) {
@@ -4320,7 +4618,33 @@ function questHistory(today) {
 function questMissing(date) {
   return dailyQuest(date).goals.filter(g => !g.done).map(g => `${g.icon} ${g.label} ${g.max ? fmtNum(g.cur) + ' min (max ' + fmtNum(g.target) + ')' : fmtNum(g.cur) + '/' + fmtNum(g.target) + (g.unit ? ' ' + g.unit : '')}`).join(' · ');
 }
-const questXp = () => { const h = questHistory(todayKey()); return h.done.size * QUEST_XP - h.failed.size * QUEST_PENALTY_XP; };
+const questXp = () => { const h = questHistory(todayKey()); return h.done.size * QUEST_XP - h.failed.size * QUEST_PENALTY_XP + shoulderQuestXp(); };
+/* Quête BONUS « Séance épaules » (facultative) : 1 exercice par partie de l'épaule = +XP, jamais de pénalité */
+const SHOULDER_QUEST_XP = 50;
+const shoulderQuestOn = date => (state.questCfg.shSpans || []).some(([a, b]) => date >= a && (!b || date <= b));
+function shoulderQuest(date) { const parts = trainPartsDone(date, 'epaules'); return { on: shoulderQuestOn(date), cur: parts.size, target: 4, done: parts.size >= 4, parts }; }
+function shoulderQuestXp() {
+  const k = state.logs.length + '|' + JSON.stringify(state.questCfg.shSpans || []) + '|' + todayKey();
+  if (shoulderQuestXp._k === k) return shoulderQuestXp._v;
+  const days = new Set(state.logs.filter(l => l.train && l.train.includes('epaules')).map(l => l.date));
+  let n = 0;
+  for (const d of days) if (d <= todayKey() && shoulderQuestOn(d) && trainPartsDone(d, 'epaules').size >= 4) n++;
+  shoulderQuestXp._k = k; shoulderQuestXp._v = n * SHOULDER_QUEST_XP;
+  return shoulderQuestXp._v;
+}
+function shoulderQuestHtml(day) {
+  const sq = shoulderQuest(day);
+  if (!sq.on) return '';
+  const lab = { avant: 'avant', milieu: 'milieu', arriere: 'arrière', coiffe: 'coiffe' };
+  return `<div class="qw-goal casc sq-goal ${sq.done ? 'done' : ''}" style="--j:6">
+    <span class="qw-ico">🛡️</span>
+    <span class="qw-lab">Séance épaules <em class="sq-bonus">BONUS</em><small>${Object.entries(lab).map(([k, v]) => `<span class="${sq.parts.has(k) ? 'sq-ok' : ''}">${sq.parts.has(k) ? '✓' : '·'} ${v}</span>`).join(' ')}</small>${sq.done ? '' : '<button type="button" class="qw-link" data-go="train">⚔ ouvrir l’Entraînement ›</button>'}</span>
+    <b class="qw-val">${sq.cur}/4</b>
+    <i class="qw-check" aria-hidden="true">✓</i>
+    <em class="qw-prog" style="width:${(sq.cur / 4) * 100}%"></em>
+  </div>
+  <div class="sq-note casc" style="--j:6">${sq.done ? `✓ Bonus obtenu : +${SHOULDER_QUEST_XP} XP` : `Facultative : +${SHOULDER_QUEST_XP} XP si tu la fais, aucune pénalité sinon.`}</div>`;
+}
 
 /* Orbe d'XP qui s'envole vers la barre de niveau */
 function flyXp(fromRect, xp) {
@@ -4387,6 +4711,7 @@ function renderQuestWindow(today, day = today) {
             ${g.key === 'pushups' && g.cur >= 1000 ? '<span class="qw-1000">🏆 1 000 POMPES · ouvrir ›</span>' : gl >= 2 ? `<span class="qw-over">×${gl}</span>` : ''}
           </div>
           ${g.reps ? `<div class="qw-reps casc" style="--j:${i}">${[5, 10, 20, 25].map(n => `<button type="button" data-reps="${n}">+${n}</button>`).join('')}<button type="button" class="undo" data-reps="undo" aria-label="Annuler la dernière série" ${state.reps.some(r => r.date === day) ? '' : 'disabled'}>↶</button></div>` : ''}`; }).join('')}
+        ${shoulderQuestHtml(day)}
       </div>
       <div class="qw-reward">${q.done ? `✓ QUÊTE ACCOMPLIE${counts ? ` · +${QUEST_XP} XP obtenus` : ''}` : failedPast ? `✕ QUÊTE RATÉE · −${QUEST_PENALTY_XP} XP` : past ? 'Avant le jour 0 : pas de récompense' : `RÉCOMPENSE : +${QUEST_XP} XP`}</div>
       ${failedPast ? `<div class="qw-fix">Il manquait : ${esc(questMissing(day))}<br>↺ Oubli ? Ajoute ce que tu as fait ce jour-là : si la quête est complète, la pénalité est annulée et tu gagnes +${QUEST_XP + QUEST_PENALTY_XP} XP.</div>` : ''}
@@ -4955,6 +5280,7 @@ function renderSettings() {
         <label class="field" style="margin-bottom:0"><span>Temps perdu max (min)</span><input class="input" data-quest="waste" inputmode="numeric" value="${state.questCfg.waste}"></label>
       </div>
       <label class="field toggle" style="margin:12px 0 0"><span>Objectif « temps perdu limité »</span><input type="checkbox" data-quest="bilan" ${state.questCfg.bilan ? 'checked' : ''}></label>
+      <label class="field toggle" style="margin:8px 0 0"><span>Quête bonus « Séance épaules »<small class="tg-sub">1 exercice par partie · +${SHOULDER_QUEST_XP} XP · jamais de pénalité</small></span><input type="checkbox" data-quest="shoulders" ${shoulderQuestOn(todayKey()) ? 'checked' : ''}></label>
     </section>
 
     <section class="panel">
@@ -5316,11 +5642,14 @@ function cleanLogDetails(l) {
   if (fin(l.mult, 0, 2)) o.mult = l.mult;
   if (fin(l.pts, 0, 50)) o.pts = l.pts;
   if (TIERS.includes(l.tier)) o.tier = l.tier;
+  if (typeof l.train === 'string' && l.train) o.train = l.train.slice(0, 60);
   if (Array.isArray(l.ex)) o.ex = l.ex.filter(e => e && typeof e.nom === 'string').slice(0, 20).map(e => ({
-    id: typeof e.id === 'string' ? e.id.slice(0, 40) : 'x', nom: e.nom.slice(0, 40), type: ['nombre', 'charge', 'duree'].includes(e.type) ? e.type : 'nombre',
+    id: typeof e.id === 'string' ? e.id.slice(0, 40) : 'x', nom: e.nom.slice(0, 60), type: ['nombre', 'charge', 'duree'].includes(e.type) ? e.type : 'nombre',
     coef: fin(e.coef, 0, 20) ? e.coef : 1, reps: fin(e.reps, 0, 10000) ? Math.round(e.reps) : 0, sets: fin(e.sets, 0, 100) ? Math.round(e.sets) : 1,
     kg: fin(e.kg, 0, 1000) ? e.kg : 0, min: fin(e.min, 0, 1440) ? Math.round(e.min) : 0, xp: fin(e.xp, 0, 5000) ? Math.round(e.xp) : 0,
     tier: TIERS.includes(e.tier) ? e.tier : 'normal', rec: e.rec === true,
+    ...(typeof e.grp === 'string' && e.grp ? { grp: e.grp.slice(0, 20) } : {}), ...(typeof e.part === 'string' && e.part ? { part: e.part.slice(0, 20) } : {}),
+    ...(typeof e.note === 'string' && e.note.trim() ? { note: e.note.slice(0, 120) } : {}),
   }));
   if (l.junk && typeof l.junk === 'object') {
     const j = l.junk;
@@ -6026,6 +6355,7 @@ document.addEventListener('click', e => {
 
   const goBtn = t.closest('[data-go]');
   if (goBtn) return go(goBtn.dataset.go);
+  if (currentTab === 'train' && t.closest('#view') && trainClick(t)) return;
 
   const act = t.closest('[data-log-activity]');
   if (act) {
@@ -6237,7 +6567,21 @@ document.addEventListener('click', e => {
   }
 });
 
+/* Entraînement : saisie au clavier des séries / répétitions / poids et de la note */
+function trainInput(el, final) {
+  const d = trainDraft(); if (!d) return;
+  if (el.dataset.trNote) { const it = d.items.find(i => i.id === el.dataset.trNote); if (it) { it.note = el.value.slice(0, 120); saveTrainDraft(d); } return; }
+  const [id, f] = el.dataset.trIn.split(':'), it = d.items.find(i => i.id === id);
+  if (!it) return;
+  const v = parseFloat(String(el.value).replace(',', '.'));
+  const lim = { sets: [1, 20], reps: [1, 100], kg: [0, 500] }[f];
+  if (Number.isFinite(v)) { it[f] = Math.max(lim[0], Math.min(lim[1], f === 'kg' ? Math.round(v * 10) / 10 : Math.round(v))); saveTrainDraft(d); }
+  if (final) refreshTrain();
+}
+document.addEventListener('input', e => { const el = e.target; if (el.dataset && (el.dataset.trIn || el.dataset.trNote)) trainInput(el, false); });
 document.addEventListener('change', e => {
+  if (e.target.dataset && e.target.dataset.trIn) { trainInput(e.target, true); return; }
+  if (e.target.dataset && e.target.dataset.trNote) return;
   if (e.target.id === 'player-name') {
     state.playerName = e.target.value.trim().slice(0, 40) || 'Charisme';
     touchSettings();
@@ -6277,6 +6621,7 @@ document.addEventListener('change', e => {
   }
   if (e.target.dataset && e.target.dataset.quest) {
     const k = e.target.dataset.quest;
+    if (k === 'shoulders') { setShoulderQuest(e.target.checked); toast(e.target.checked ? 'Quête bonus ajoutée' : 'Quête bonus retirée', 'Séance épaules : 1 exercice par partie de l’épaule.'); return; }
     if (k === 'bilan') state.questCfg.bilan = e.target.checked;
     else {
       const max = { pushups: 2000, sport: 600, focus: 900, meals: 3, waste: 600 }[k];
@@ -6356,7 +6701,8 @@ function mergeStates(a, b, preferB = false) {
     const keep = (arr, t) => arr.filter(x => (x.ts || x.u || 0) > newer.replacedAt && !t[x.id]);
     const out = JSON.parse(JSON.stringify(newer));
     // on garde quand même ce que l'autre appareil a ajouté APRÈS la remise à zéro
-    for (const k of ['logs', 'meals', 'weights', 'journals', 'bilans', 'reps', 'customFoods', 'customExercises', 'customJunk', 'dayScreens', 'gym']) {
+    for (const k of ['logs', 'meals', 'weights', 'journals', 'bilans', 'reps', 'customFoods', 'customExercises', 'customJunk', 'dayScreens', 'gym', 'trainEx']) {
+      if (!Array.isArray(out[k])) out[k] = [];
       const ids = new Set(out[k].map(x => x.id));
       out[k] = (out[k] || []).concat(keep(older[k] || [], out.tombstones).filter(x => !ids.has(x.id)));
     }
@@ -6403,6 +6749,8 @@ function mergeStates(a, b, preferB = false) {
     customFoods: union(a.customFoods || [], b.customFoods || []),
     customExercises: union(a.customExercises || [], b.customExercises || []),
     customJunk: union(a.customJunk || [], b.customJunk || []),
+    trainEx: union(a.trainEx || [], b.trainEx || []),
+    trainSeed: Math.max(a.trainSeed || 0, b.trainSeed || 0),
     dayScreens: oneByDate(union(a.dayScreens || [], b.dayScreens || [])),
     gym: (() => { const m = new Map(); for (const x of union(a.gym || [], b.gym || [])) { const k = x.date + '|' + x.m, c = m.get(k); if (!c || (x.u || x.ts || 0) > (c.u || c.ts || 0)) m.set(k, x); } return [...m.values()]; })(),
   };
