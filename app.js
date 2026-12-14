@@ -6,7 +6,7 @@
 
 /* ⚠️ À chaque mise à jour : augmenter ce numéro ICI, dans sw.js
    et dans index.html (?v=...). Le script tests/check-version.js vérifie. */
-const APP_VERSION = '3.16.0';
+const APP_VERSION = '3.16.1';
 
 const STORAGE_KEY = 'monSysteme.save';
 const SCHEMA = 1;
@@ -245,6 +245,7 @@ function sanitizeState(raw) {
   s.migDay4 = raw.migDay4 === true;
   s.migGym = raw.migGym === true;
   s.migScale = raw.migScale === true;
+  s.scaleDone = Array.isArray(raw.scaleDone) ? raw.scaleDone.filter(x => typeof x === 'string').slice(-100) : [];
   s.trainSeed = Number.isFinite(raw.trainSeed) ? raw.trainSeed : 0;
   s.tombstones = {};
   if (raw.tombstones && typeof raw.tombstones === 'object') {
@@ -321,6 +322,7 @@ function sanitizeState(raw) {
     .map(w => ({
       id: typeof w.id === 'string' && w.id ? w.id : uid(), date: w.date, kg: Math.round(w.kg * 10) / 10, ts: Number.isFinite(w.ts) ? w.ts : 0,
       fat: inR(w.fat, 3, 70) ? w.fat : null, muscle: inR(w.muscle, 10, 80) ? w.muscle : null,
+      ...(inR(w.water, 30, 80) ? { water: w.water } : {}), ...(inR(w.bone, 1, 10) ? { bone: w.bone } : {}),
     }))
     .sort((a, b) => a.date.localeCompare(b.date));
   const num = v => (Number.isFinite(v) && v >= 0 ? v : 0);
@@ -1551,10 +1553,14 @@ function weighBody() {
       <label class="field"><span>Graisse % (balance)</span><input class="input" id="w-fat" inputmode="decimal" placeholder="facultatif" autocomplete="off"></label>
       <label class="field"><span>Muscles % (balance)</span><input class="input" id="w-muscle" inputmode="decimal" placeholder="facultatif" autocomplete="off"></label>
     </div>
+    <div class="btn-row">
+      <label class="field"><span>Eau % (balance)</span><input class="input" id="w-water" inputmode="decimal" placeholder="facultatif" autocomplete="off"></label>
+      <label class="field"><span>Os % (balance)</span><input class="input" id="w-bone" inputmode="decimal" placeholder="facultatif" autocomplete="off"></label>
+    </div>
     <button type="button" class="btn primary block" data-w-save="1">Enregistrer la pesée</button>
     ${state.weights.length >= 2 ? `<div class="field" style="margin-top:18px"><span>Évolution</span>${weightChartSvg()}</div>` : ''}
     ${list.length ? `<div class="field" style="margin-top:14px"><span>Dernières pesées</span>
-      ${list.map(w => `<div class="entry"><div class="entry-body"><div class="entry-title">${fmtKg(w.kg)} kg${w.fat != null ? ` · ${fmtPct(w.fat)} % graisse` : ''}${w.muscle != null ? ` · ${fmtPct(w.muscle)} % ${isLeanMass(w) ? 'masse maigre' : 'muscles'}` : ''}</div><div class="entry-meta">${esc(fmtDayLong(w.date))}</div></div><button type="button" class="icon-btn danger" data-w-del="${esc(w.id)}" aria-label="Supprimer">✕</button></div>`).join('')}
+      ${list.map(w => `<div class="entry"><div class="entry-body"><div class="entry-title">${fmtKg(w.kg)} kg${w.fat != null ? ` · ${fmtPct(w.fat)} % graisse` : ''}${w.muscle != null ? ` · ${fmtPct(w.muscle)} % ${isLeanMass(w) ? 'masse maigre' : 'muscles'}` : ''}</div><div class="entry-meta">${esc(fmtDayLong(w.date))}${w.water != null ? ` · eau ${fmtPct(w.water)} %` : ''}${w.bone != null ? ` · os ${fmtPct(w.bone)} %` : ''}</div></div><button type="button" class="icon-btn danger" data-w-del="${esc(w.id)}" aria-label="Supprimer">✕</button></div>`).join('')}
     </div>` : ''}`;
 }
 
@@ -1572,7 +1578,7 @@ function openWeighSheet() {
           if (!Number.isFinite(kg) || kg < 30 || kg > 300) { toast('Poids invalide', 'Exemple : 95,8', 'warn'); return; }
           const opt = (id, a, b) => { const v = parseFloat($(id, sheet).value.replace(',', '.')); return Number.isFinite(v) && v >= a && v <= b ? Math.round(v * 10) / 10 : null; };
           close(null);
-          addWeight(kg, opt('#w-fat', 3, 70), opt('#w-muscle', 10, 80));
+          addWeight(kg, opt('#w-fat', 3, 70), opt('#w-muscle', 10, 80), opt('#w-water', 30, 80), opt('#w-bone', 1, 10));
           return;
         }
         const del = e.target.closest('[data-w-del]');
@@ -1589,14 +1595,14 @@ function openWeighSheet() {
 }
 
 const MILESTONES = [0.25, 0.5, 0.75, 1];
-function addWeight(kg, fat = null, muscle = null) {
+function addWeight(kg, fat = null, muscle = null, water = null, bone = null) {
   const before = bodyProgress();
   const lvBefore = levelInfo(totalXp());
   snapshotForAnim();
   const date = todayKey();
   state.weights.filter(w => w.date === date).forEach(w => tomb(w.id)); // une pesée par jour
   state.weights = state.weights.filter(w => w.date !== date);
-  state.weights.push({ id: uid(), date, kg, fat, muscle, ts: Date.now() });
+  state.weights.push({ id: uid(), date, kg, fat, muscle, ...(water != null ? { water } : {}), ...(bone != null ? { bone } : {}), ts: Date.now() });
   state.weights.sort((a, b) => a.date.localeCompare(b.date));
   save();
   const after = bodyProgress();
@@ -6751,6 +6757,7 @@ function mergeStates(a, b, preferB = false) {
     customJunk: union(a.customJunk || [], b.customJunk || []),
     trainEx: union(a.trainEx || [], b.trainEx || []),
     trainSeed: Math.max(a.trainSeed || 0, b.trainSeed || 0),
+    scaleDone: [...new Set([...(a.scaleDone || []), ...(b.scaleDone || [])])],
     dayScreens: oneByDate(union(a.dayScreens || [], b.dayScreens || [])),
     gym: (() => { const m = new Map(); for (const x of union(a.gym || [], b.gym || [])) { const k = x.date + '|' + x.m, c = m.get(k); if (!c || (x.u || x.ts || 0) > (c.u || c.ts || 0)) m.set(k, x); } return [...m.values()]; })(),
   };
@@ -6960,26 +6967,46 @@ document.addEventListener('keydown', e => {
   if (top) { const x = top.querySelector('[data-sheet-x], [data-close]'); if (x) x.click(); }
 });
 
-/* Une seule fois : les mesures de la balance Basic-Fit envoyées en photo (18/11 et 05/12/2026).
-   Rien n'est écrasé : une pesée déjà notée ce jour-là (ou la même mesure notée un autre jour) est gardée telle quelle. */
+/* Mesures de la balance Basic-Fit envoyées en photo : chacune est ajoutée UNE seule fois (liste state.scaleDone).
+   Rien n'est écrasé : une pesée déjà notée ce jour-là est gardée (on complète seulement ce qui lui manque si c'est le même poids),
+   et la même mesure déjà notée la veille ou le lendemain n'est pas ajoutée en double. */
 const SCALE_SCANS = [
-  { date: '2026-11-18', kg: 95.1, fat: 35, muscle: 62 },
-  { date: '2026-12-05', kg: 96, fat: 36, muscle: 61 },
+  { date: '2026-11-18', kg: 95.1, fat: 35, muscle: 62, water: 47.7, bone: 3 },
+  { date: '2026-12-05', kg: 96, fat: 36, muscle: 61, water: 47, bone: 3 },
+  { date: '2026-12-14', kg: 96, fat: 36, muscle: 61, water: 47, bone: 3 },
 ];
+const SCALE_PROFILE = { key: 'profil-2026-12-14', heightCm: 184, age: 22 }; // taille et âge affichés par la balance
 function addScaleScansOnce() {
-  if (state.migScale) return [];
-  const added = [];
+  const done = state.scaleDone || (state.scaleDone = []);
+  const res = { added: [], completed: [], profile: false };
+  let changed = false;
   for (const m of SCALE_SCANS) {
-    const sameDay = state.weights.some(w => w.date === m.date);
-    const sameScan = state.weights.some(w => Math.abs(w.kg - m.kg) < 0.05 && w.fat === m.fat);
-    if (sameDay || sameScan) continue;
-    state.weights.push({ id: uid(), date: m.date, kg: m.kg, fat: m.fat, muscle: m.muscle, ts: Date.now() });
-    added.push(m);
+    if (done.includes(m.date)) continue;
+    done.push(m.date); changed = true;
+    const old = state.migScale && m.date <= '2026-12-05'; // déjà traité par la version 3.15.1 : on ajoute juste l'eau et les os
+    const same = state.weights.find(w => w.date === m.date) || state.weights.find(w => Math.abs(w.kg - m.kg) < 0.05 && w.fat === m.fat && Math.abs(parseKey(w.date) - parseKey(m.date)) <= 86400000 * 1.5);
+    if (same) {
+      if (Math.abs(same.kg - m.kg) >= 0.05) continue; // une autre pesée notée ce jour-là : on la garde telle quelle
+      let fill = false;
+      for (const k of ['fat', 'muscle', 'water', 'bone']) if (same[k] == null) { same[k] = m[k]; fill = true; }
+      if (fill && !old) res.completed.push({ ...m, date: same.date });
+      continue;
+    }
+    if (old) continue; // supprimée par l'utilisateur depuis : on ne la remet pas
+    state.weights.push({ id: uid(), date: m.date, kg: m.kg, fat: m.fat, muscle: m.muscle, water: m.water, bone: m.bone, ts: Date.now() });
+    res.added.push(m);
   }
-  state.weights.sort((a, b) => a.date.localeCompare(b.date));
+  if (!done.includes(SCALE_PROFILE.key)) {
+    done.push(SCALE_PROFILE.key); changed = true;
+    if (state.body.heightCm !== SCALE_PROFILE.heightCm || state.body.age !== SCALE_PROFILE.age) {
+      state.body.heightCm = SCALE_PROFILE.heightCm; state.body.age = SCALE_PROFILE.age; touchSettings(); res.profile = true;
+    }
+  }
+  if (!changed) return res;
   state.migScale = true;
+  state.weights.sort((a, b) => a.date.localeCompare(b.date));
   save();
-  return added;
+  return res;
 }
 
 async function start() {
@@ -6995,7 +7022,8 @@ async function start() {
   await loadPhotos();
   if (photos.length) render();
   setTimeout(maybeShowMonthReport, 900);
-  if (scansAdded.length) setTimeout(() => toast('Balance ajoutée', scansAdded.map(m => `${fmtDayShort(m.date)} : ${fmtKg(m.kg)} kg · ${m.fat} % graisse`).join(' · ')), 1200);
+  const scanList = scansAdded.added.concat(scansAdded.completed);
+  if (scanList.length || scansAdded.profile) setTimeout(() => toast('Balance ajoutée', [...scanList.map(m => `${fmtDayShort(m.date)} : ${fmtKg(m.kg)} kg · ${m.fat} % graisse · ${m.muscle} % muscle (balance) · eau ${fmtPct(m.water)} %`), ...(scansAdded.profile ? [`Profil : ${SCALE_PROFILE.heightCm} cm · ${SCALE_PROFILE.age} ans`] : [])].join(' · ')), 1200);
   if (gymRemoved) setTimeout(() => toast('Salle retirée', `${gymRemoved} validation${gymRemoved > 1 ? 's' : ''} de machine${gymRemoved > 1 ? 's' : ''} supprimée${gymRemoved > 1 ? 's' : ''}. Les machines sont maintenant dans Sport → Autre exercice.`), movedLate ? 5200 : 1500);
   if (movedLate) setTimeout(() => toast('Journées corrigées', `${movedLate} chose${movedLate > 1 ? 's' : ''} notée${movedLate > 1 ? 's' : ''} après minuit ${movedLate > 1 ? 'reviennent' : 'revient'} à la bonne journée (la journée se termine maintenant à 4 h du matin).`), 1500);
   window.Sync.refreshDot();
