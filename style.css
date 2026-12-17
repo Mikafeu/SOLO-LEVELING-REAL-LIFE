@@ -1907,3 +1907,19 @@ svg.chart { touch-action: pan-y; }
 /* les rayons de l'XP (et autres halos) ne doivent jamais faire glisser la page sur le côté */
 .view { overflow-x: clip; }
 @supports not (overflow: clip) { .view { overflow-x: hidden; } }
+
+/* =========================================================
+   v3.17 — MISSIONS (choses à faire un jour précis)
+   ========================================================= */
+.ms-goal { grid-template-columns: 28px 1fr 34px 34px; border-style: dashed; }
+.ms-goal.done { border-style: solid; }
+.ms-tag { font-style: normal; font-family: var(--mono); font-size: 9.5px; letter-spacing: .12em; padding: 1px 6px; margin-left: 4px; border-radius: 99px; border: 1px solid rgba(167, 123, 255, .8); color: #c9b4ff; vertical-align: 2px; }
+.ms-check { width: 32px; height: 32px; padding: 0; background: rgba(3, 8, 18, .5); font-size: 16px; font-weight: 800; cursor: pointer; }
+.ms-goal:not(.done) .ms-check { color: rgba(143, 178, 201, .35); }
+.ms-del { width: 32px; height: 32px; padding: 0; border-radius: 50%; border: 1px solid var(--line); background: transparent; color: var(--text-faint); font-size: 12px; position: relative; z-index: 1; }
+.ms-next .ms-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; }
+.ms-next .ms-row + .ms-row { border-top: 1px solid rgba(56, 200, 255, .1); }
+.ms-ico { font-size: 22px; flex: 0 0 28px; text-align: center; }
+.ms-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ms-txt b { font-size: 15px; }
+.ms-txt small { font-size: 12px; color: var(--neon-2); font-weight: 700; }

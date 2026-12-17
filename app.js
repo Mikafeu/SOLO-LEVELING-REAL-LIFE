@@ -6,7 +6,7 @@
 
 /* ⚠️ À chaque mise à jour : augmenter ce numéro ICI, dans sw.js
    et dans index.html (?v=...). Le script tests/check-version.js vérifie. */
-const APP_VERSION = '3.16.1';
+const APP_VERSION = '3.17.0';
 
 const STORAGE_KEY = 'monSysteme.save';
 const SCHEMA = 1;
@@ -217,6 +217,7 @@ function freshState() {
     customFoods: [],  // mes aliments (valeurs d'étiquette) : { id, name, per100:{kcal,p,g,l}, portion, ts, u }
     customExercises: [], // mes exercices : { id, nom, type, coef, ts, u }
     customJunk: [],   // mes produits de malbouffe : { id, e, nom, kcal, ts, u }
+    missions: [],     // missions prévues pour un jour : { id, date, text, icon, done (date de réalisation ou null), ts, u }
     gym: [],          // salle : machines validées { id, date, m, ts, u } (une par machine et par jour)
     trainEx: [],      // Entraînement : ma bibliothèque d'exercices { id, nom, grp, part, kind, ts, u }
     dayScreens: [],   // bilan nutrition de la journée lu sur un screen : { id, date, kcal, p, g, l, ok, op, og, ol, src, appli, ts, u }
@@ -380,6 +381,10 @@ function sanitizeState(raw) {
     .map(x => ({ id: typeof x.id === 'string' ? x.id : uid(), date: x.date, kcal: nb(x.kcal, 0, 20000), p: nb(x.p, 0, 1000), g: nb(x.g, 0, 2000), l: nb(x.l, 0, 1000),
       ok: nb(x.ok, 0, 10000), op: nb(x.op, 0, 1000), og: nb(x.og, 0, 2000), ol: nb(x.ol, 0, 1000), src: x.src === 'ia' || x.src === 'ocr' ? x.src : 'manuel',
       appli: typeof x.appli === 'string' ? x.appli.slice(0, 30) : '', ts: Number.isFinite(x.ts) ? x.ts : 0, u: Number.isFinite(x.u) ? x.u : 0 }));
+  s.missions = (Array.isArray(raw.missions) ? raw.missions : [])
+    .filter(m => m && typeof m.id === 'string' && isValidKey(m.date) && typeof m.text === 'string' && m.text.trim())
+    .map(m => ({ id: m.id.slice(0, 40), date: m.date, text: m.text.slice(0, 80), icon: typeof m.icon === 'string' && m.icon ? m.icon.slice(0, 8) : '🎯',
+      done: Number.isFinite(m.done) ? m.done : null, ts: Number.isFinite(m.ts) ? m.ts : 0, u: Number.isFinite(m.u) ? m.u : 0 }));
   s.reps = (Array.isArray(raw.reps) ? raw.reps : [])
     .filter(r => r && isValidKey(r.date) && Number.isFinite(r.n) && r.n > 0 && r.n <= 1000)
     .map(r => ({ id: typeof r.id === 'string' ? r.id : uid(), date: r.date, ts: Number.isFinite(r.ts) ? r.ts : 0, n: Math.round(r.n) }));
@@ -4624,7 +4629,7 @@ function questHistory(today) {
 function questMissing(date) {
   return dailyQuest(date).goals.filter(g => !g.done).map(g => `${g.icon} ${g.label} ${g.max ? fmtNum(g.cur) + ' min (max ' + fmtNum(g.target) + ')' : fmtNum(g.cur) + '/' + fmtNum(g.target) + (g.unit ? ' ' + g.unit : '')}`).join(' · ');
 }
-const questXp = () => { const h = questHistory(todayKey()); return h.done.size * QUEST_XP - h.failed.size * QUEST_PENALTY_XP + shoulderQuestXp(); };
+const questXp = () => { const h = questHistory(todayKey()); return h.done.size * QUEST_XP - h.failed.size * QUEST_PENALTY_XP + shoulderQuestXp() + missionXp(); };
 /* Quête BONUS « Séance épaules » (facultative) : 1 exercice par partie de l'épaule = +XP, jamais de pénalité */
 const SHOULDER_QUEST_XP = 50;
 const shoulderQuestOn = date => (state.questCfg.shSpans || []).some(([a, b]) => date >= a && (!b || date <= b));
@@ -4718,11 +4723,114 @@ function renderQuestWindow(today, day = today) {
           </div>
           ${g.reps ? `<div class="qw-reps casc" style="--j:${i}">${[5, 10, 20, 25].map(n => `<button type="button" data-reps="${n}">+${n}</button>`).join('')}<button type="button" class="undo" data-reps="undo" aria-label="Annuler la dernière série" ${state.reps.some(r => r.date === day) ? '' : 'disabled'}>↶</button></div>` : ''}`; }).join('')}
         ${shoulderQuestHtml(day)}
+        ${missionsHtml(day)}
       </div>
       <div class="qw-reward">${q.done ? `✓ QUÊTE ACCOMPLIE${counts ? ` · +${QUEST_XP} XP obtenus` : ''}` : failedPast ? `✕ QUÊTE RATÉE · −${QUEST_PENALTY_XP} XP` : past ? 'Avant le jour 0 : pas de récompense' : `RÉCOMPENSE : +${QUEST_XP} XP`}</div>
       ${failedPast ? `<div class="qw-fix">Il manquait : ${esc(questMissing(day))}<br>↺ Oubli ? Ajoute ce que tu as fait ce jour-là : si la quête est complète, la pénalité est annulée et tu gagnes +${QUEST_XP + QUEST_PENALTY_XP} XP.</div>` : ''}
       ${q.done || past ? '' : `<div class="qw-pen ${warn ? 'on' : ''}">⚠ PÉNALITÉ si non accomplie avant 4 h du matin : −${QUEST_PENALTY_XP} XP, Discipline en baisse${warn ? ` · reste ${Math.floor(minsLeft / 60)} h ${pad2(minsLeft % 60)}` : ''}</div>`}
+    </section>
+    ${past ? '' : missionsNextHtml(today)}`;
+}
+
+/* =========================================================
+   MISSIONS : choses précises à faire un jour donné (ex. « Faire la vidéo GTA 6 » demain).
+   Faite = +XP ; pas faite = aucune pénalité. Touche ✓ pour valider, retouche pour annuler.
+   ========================================================= */
+const MISSION_XP = 50;
+/* missions ajoutées pour toi (une seule fois chacune, jamais remises si tu les supprimes) */
+const SEED_MISSIONS = [
+  { id: 'm-2026-12-18-gta6', date: '2026-12-18', text: 'Faire la vidéo GTA 6', icon: '🎬' },
+];
+function seedMissions() {
+  const added = [];
+  for (const m of SEED_MISSIONS) {
+    if (state.missions.some(x => x.id === m.id) || state.tombstones[m.id] || m.date < todayKey()) continue;
+    state.missions.push({ ...m, done: null, ts: Date.now(), u: Date.now() });
+    added.push(m);
+  }
+  if (added.length) save();
+  return added;
+}
+const missionIcon = t => (/vid[ée]o|clip|montage|live|tournage|youtube|tiktok/i.test(t) ? '🎬' : /sport|salle|muscu|course|séance/i.test(t) ? '🏋️' : /lire|livre|cours|révis/i.test(t) ? '📚' : '🎯');
+const missionsOf = d => state.missions.filter(m => m.date === d).sort((a, b) => a.ts - b.ts);
+function missionXp() { const t = todayKey(); return state.missions.filter(m => m.done && m.date <= t).length * MISSION_XP; }
+const dayLabel = d => { const t = todayKey(); return d === t ? 'Aujourd’hui' : d === addDays(t, 1) ? 'Demain' : d === addDays(t, 2) ? 'Après-demain' : capFirst(fmtDayLong(d)); };
+function missionsHtml(day) {
+  const list = missionsOf(day);
+  if (!list.length) return '';
+  return list.map(m => `
+    <div class="qw-goal casc ms-goal ${m.done ? 'done' : ''}" style="--j:7">
+      <span class="qw-ico">${esc(m.icon)}</span>
+      <span class="qw-lab">${esc(m.text)} <em class="ms-tag">MISSION</em><small>${m.done ? `✓ Faite · +${MISSION_XP} XP` : `+${MISSION_XP} XP si tu la fais · aucune pénalité sinon`}</small></span>
+      <button type="button" class="ms-del" data-mission-del="${esc(m.id)}" aria-label="Supprimer la mission">✕</button>
+      <button type="button" class="qw-check ms-check" data-mission-done="${esc(m.id)}" aria-label="${m.done ? 'Remettre à faire' : 'Mission faite'}">✓</button>
+    </div>`).join('');
+}
+function missionsNextHtml(today) {
+  const next = state.missions.filter(m => m.date > today).sort((a, b) => a.date.localeCompare(b.date) || a.ts - b.ts);
+  return `
+    <section class="panel ms-next">
+      <div class="panel-head"><div class="panel-title">Missions à venir</div><button type="button" class="btn small" data-mission-add="1">＋ Ajouter</button></div>
+      ${next.length ? next.map(m => `
+        <div class="ms-row"><span class="ms-ico">${esc(m.icon)}</span><div class="ms-txt"><b>${esc(m.text)}</b><small>${esc(dayLabel(m.date))}</small></div>
+          <button type="button" class="icon-btn danger" data-mission-del="${esc(m.id)}" aria-label="Supprimer">✕</button></div>`).join('')
+        : '<p class="small faint" style="margin:0">Rien de prévu. Touche « ＋ Ajouter » pour te donner une mission pour demain.</p>'}
     </section>`;
+}
+function missionAddSheet() {
+  const t = todayKey();
+  let date = addDays(t, 1);
+  openSheet({
+    tag: '[SYSTÈME] Mission',
+    title: '＋ Nouvelle mission',
+    body: `
+      <label class="field"><span>Quoi ?</span><input class="input" id="ms-text" maxlength="80" placeholder="Ex : Faire la vidéo GTA 6" autocomplete="off"></label>
+      <div class="field"><span>Quel jour ?</span></div>
+      <div class="seg" id="ms-days">${[[t, 'Aujourd’hui'], [addDays(t, 1), 'Demain'], [addDays(t, 2), 'Après-demain']].map(([d, l]) => `<button type="button" class="${d === date ? 'on' : ''}" data-ms-day="${d}">${l}</button>`).join('')}</div>
+      <button type="button" class="btn primary block" style="margin-top:16px" data-ms-save="1">✓ Enregistrer la mission</button>`,
+    onMount(sheet, close) {
+      setTimeout(() => { const i = $('#ms-text', sheet); if (i) i.focus(); }, 250);
+      sheet.addEventListener('click', e => {
+        const b = e.target.closest('[data-ms-day]');
+        if (b) { date = b.dataset.msDay; sheet.querySelectorAll('[data-ms-day]').forEach(x => x.classList.toggle('on', x === b)); return; }
+        if (e.target.closest('[data-ms-save]')) {
+          const text = $('#ms-text', sheet).value.trim();
+          if (!text) { toast('Mission vide', 'Écris ce que tu dois faire.', 'warn'); return; }
+          state.missions.push({ id: 'm-' + uid(), date, text: text.slice(0, 80), icon: missionIcon(text), done: null, ts: Date.now(), u: Date.now() });
+          save(); close(null); render(); sfx('tap'); haptic();
+          toast('Mission ajoutée', `${dayLabel(date)} : ${text}`);
+        }
+      });
+    },
+  });
+}
+function missionClick(t) {
+  const dn = t.closest('[data-mission-done]');
+  if (dn) {
+    const m = state.missions.find(x => x.id === dn.dataset.missionDone);
+    if (!m) return true;
+    if (m.date > todayKey()) { toast('Pas encore', `Cette mission est pour ${dayLabel(m.date).toLowerCase()}.`); return true; }
+    ui.tapRect = dn.getBoundingClientRect();
+    snapshotForAnim();
+    m.done = m.done ? null : Date.now(); m.u = Date.now();
+    save(); render();
+    if (m.done) { sfx('success'); haptic(); celebrate({ kind: 'win', icon: m.icon, title: '[MISSION] ACCOMPLIE', big: `+${MISSION_XP} XP`, count: MISSION_XP, sub: m.text }); }
+    else { haptic(); toast('Mission remise à faire', `${m.text} · −${MISSION_XP} XP`); }
+    return true;
+  }
+  const dl = t.closest('[data-mission-del]');
+  if (dl) {
+    const m = state.missions.find(x => x.id === dl.dataset.missionDel);
+    if (!m) return true;
+    confirmBox('Supprimer cette mission ?', `${esc(m.text)} (${esc(dayLabel(m.date).toLowerCase())})${m.done ? ` · les ${MISSION_XP} XP gagnés seront retirés` : ''}.`, 'Supprimer', true).then(ok => {
+      if (!ok) return;
+      tomb(m.id); state.missions = state.missions.filter(x => x.id !== m.id); save(); render();
+      toast('Mission supprimée', m.text);
+    });
+    return true;
+  }
+  if (t.closest('[data-mission-add]')) { missionAddSheet(); return true; }
+  return false;
 }
 
 /* =========================================================
@@ -6362,6 +6470,7 @@ document.addEventListener('click', e => {
   const goBtn = t.closest('[data-go]');
   if (goBtn) return go(goBtn.dataset.go);
   if (currentTab === 'train' && t.closest('#view') && trainClick(t)) return;
+  if (t.closest('#view') && missionClick(t)) return;
 
   const act = t.closest('[data-log-activity]');
   if (act) {
@@ -6707,7 +6816,7 @@ function mergeStates(a, b, preferB = false) {
     const keep = (arr, t) => arr.filter(x => (x.ts || x.u || 0) > newer.replacedAt && !t[x.id]);
     const out = JSON.parse(JSON.stringify(newer));
     // on garde quand même ce que l'autre appareil a ajouté APRÈS la remise à zéro
-    for (const k of ['logs', 'meals', 'weights', 'journals', 'bilans', 'reps', 'customFoods', 'customExercises', 'customJunk', 'dayScreens', 'gym', 'trainEx']) {
+    for (const k of ['logs', 'meals', 'weights', 'journals', 'bilans', 'reps', 'customFoods', 'customExercises', 'customJunk', 'dayScreens', 'gym', 'trainEx', 'missions']) {
       if (!Array.isArray(out[k])) out[k] = [];
       const ids = new Set(out[k].map(x => x.id));
       out[k] = (out[k] || []).concat(keep(older[k] || [], out.tombstones).filter(x => !ids.has(x.id)));
@@ -6756,6 +6865,7 @@ function mergeStates(a, b, preferB = false) {
     customExercises: union(a.customExercises || [], b.customExercises || []),
     customJunk: union(a.customJunk || [], b.customJunk || []),
     trainEx: union(a.trainEx || [], b.trainEx || []),
+    missions: union(a.missions || [], b.missions || []),
     trainSeed: Math.max(a.trainSeed || 0, b.trainSeed || 0),
     scaleDone: [...new Set([...(a.scaleDone || []), ...(b.scaleDone || [])])],
     dayScreens: oneByDate(union(a.dayScreens || [], b.dayScreens || [])),
@@ -7011,6 +7121,7 @@ function addScaleScansOnce() {
 
 async function start() {
   const scansAdded = addScaleScansOnce();
+  const missionsAdded = seedMissions();
   const movedLate = migrateDayStart();
   const gymRemoved = removeOldGym();
   buildParticles();
@@ -7026,6 +7137,7 @@ async function start() {
   if (scanList.length || scansAdded.profile) setTimeout(() => toast('Balance ajoutée', [...scanList.map(m => `${fmtDayShort(m.date)} : ${fmtKg(m.kg)} kg · ${m.fat} % graisse · ${m.muscle} % muscle (balance) · eau ${fmtPct(m.water)} %`), ...(scansAdded.profile ? [`Profil : ${SCALE_PROFILE.heightCm} cm · ${SCALE_PROFILE.age} ans`] : [])].join(' · ')), 1200);
   if (gymRemoved) setTimeout(() => toast('Salle retirée', `${gymRemoved} validation${gymRemoved > 1 ? 's' : ''} de machine${gymRemoved > 1 ? 's' : ''} supprimée${gymRemoved > 1 ? 's' : ''}. Les machines sont maintenant dans Sport → Autre exercice.`), movedLate ? 5200 : 1500);
   if (movedLate) setTimeout(() => toast('Journées corrigées', `${movedLate} chose${movedLate > 1 ? 's' : ''} notée${movedLate > 1 ? 's' : ''} après minuit ${movedLate > 1 ? 'reviennent' : 'revient'} à la bonne journée (la journée se termine maintenant à 4 h du matin).`), 1500);
+  if (missionsAdded.length) setTimeout(() => toast('Mission ajoutée', missionsAdded.map(m => `${dayLabel(m.date)} : ${m.text}`).join(' · ')), scanList.length || scansAdded.profile ? 4200 : 1400);
   window.Sync.refreshDot();
   if (window.Sync.enabled) window.Sync.now();
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && window.Sync.enabled) window.Sync.now(); });
